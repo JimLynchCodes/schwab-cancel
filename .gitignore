@@ -155,3 +155,11 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Schwab tokens and local TLS material
+data/
+certs/
+*.pem
+
+# Compiled server bundle, if produced
+dist-server/
