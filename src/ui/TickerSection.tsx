@@ -10,6 +10,7 @@ interface TickerSectionProps {
   showHidden: boolean;
   expanded: boolean;
   busy: boolean;
+  armCancels: boolean;
   armedKey: string | null;
   onToggle: () => void;
   onAction: (action: BulkAction) => void;
@@ -23,6 +24,7 @@ export function TickerSection({
   showHidden,
   expanded,
   busy,
+  armCancels,
   armedKey,
   onToggle,
   onAction,
@@ -120,11 +122,11 @@ export function TickerSection({
                       <td data-label="Cancel">
                         <button
                           type="button"
-                          className={armedKey === key ? "row-cancel armed" : "row-cancel"}
+                          className={armCancels && armedKey === key ? "row-cancel armed" : "row-cancel"}
                           disabled={busy}
                           onClick={() => onQuickCancel(order)}
                         >
-                          {armedKey === key ? "Confirm" : "Cancel"}
+                          {armCancels && armedKey === key ? "Confirm" : "Cancel"}
                         </button>
                       </td>
                     </tr>

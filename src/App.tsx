@@ -3,19 +3,38 @@ import { cancelLiveOrder, fetchAuthStatus, fetchSnapshot, logoutLive, normalizeS
 import { demoAccounts, demoWorkingOrders } from "./demoData";
 import { formatMoney, orderKey } from "./format";
 import { applyFilters, groupByUnderlying, selectForBulk, sumKnownValue } from "../shared/orders";
+import {
+  CONFIRM_STORAGE_KEY,
+  RESULTS_STORAGE_KEY,
+  cancelFlow,
+  progressHeadline,
+  readPreferences,
+  summarizeResults,
+  type ConfirmSetting,
+  type ResultsSetting,
+  type UiPreferences,
+} from "../shared/preferences";
 import { EMPTY_FILTERS, type BulkAction, type NormalizedOrder, type OrderFilters } from "../shared/types";
 import { ActionButtons } from "./ui/ActionButtons";
 import { ConfirmDialog, type CancelResultRow } from "./ui/ConfirmDialog";
+import { CornerToast } from "./ui/CornerToast";
 import { FilterBar } from "./ui/FilterBar";
 import { TickerSection } from "./ui/TickerSection";
 
 type Mode = "demo" | "live";
 
-interface PendingBulk {
+interface DialogState {
+  intent: "confirm" | "report";
   scopeLabel: string;
   action: BulkAction;
   orders: NormalizedOrder[];
   requireAck: boolean;
+}
+
+interface CornerState {
+  headline: string;
+  running: boolean;
+  failures: CancelResultRow[];
 }
 
 export function App() {
@@ -36,10 +55,11 @@ export function App() {
   const [expanded, setExpanded] = useState<Set<string> | null>(null);
   const [armedKey, setArmedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<PendingBulk | null>(null);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [results, setResults] = useState<CancelResultRow[] | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [prefs, setPrefs] = useState<UiPreferences>(() => readPreferences(browserStorage()));
+  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [dialogProgress, setDialogProgress] = useState<{ done: number; total: number } | null>(null);
+  const [dialogResults, setDialogResults] = useState<CancelResultRow[] | null>(null);
+  const [corner, setCorner] = useState<CornerState | null>(null);
 
   const refreshLive = useCallback(async (signal?: AbortSignal) => {
     const status = await fetchAuthStatus(signal);
@@ -105,10 +125,19 @@ export function App() {
   }, [armedKey]);
 
   useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 6000);
+    try {
+      localStorage.setItem(CONFIRM_STORAGE_KEY, prefs.confirmBeforeCancel);
+      localStorage.setItem(RESULTS_STORAGE_KEY, prefs.results);
+    } catch {
+      // The in-memory toggles still work if storage is blocked.
+    }
+  }, [prefs]);
+
+  useEffect(() => {
+    if (!corner || corner.running || corner.failures.length > 0) return;
+    const timer = window.setTimeout(() => setCorner(null), 6000);
     return () => window.clearTimeout(timer);
-  }, [toast]);
+  }, [corner]);
 
   const minParsed = parseMoney(minRaw);
   const maxParsed = parseMoney(maxRaw);
@@ -149,25 +178,48 @@ export function App() {
     const selected = selectForBulk(scoped, action, filters, ticker);
     if (selected.length === 0) return;
     const scopeLabel = ticker ?? (effectiveAccount === "all" ? "All accounts · all tickers" : `${selectedAccount?.label ?? "Account"} · all tickers`);
-    setResults(null);
-    setProgress(null);
-    setPending({
-      scopeLabel,
-      action,
-      orders: selected,
-      requireAck: !ticker && action === "ALL",
-    });
+    const flow = cancelFlow(prefs, !ticker && action === "ALL" ? "global-all" : "scoped");
+    if (flow.confirm) {
+      setDialogResults(null);
+      setDialogProgress(null);
+      setDialog({
+        intent: "confirm",
+        scopeLabel,
+        action,
+        orders: selected,
+        requireAck: flow.requireAck,
+      });
+      return;
+    }
+    void runCancels(selected, scopeLabel, action);
   }
 
-  async function confirmBulk() {
-    if (!pending || busy) return;
+  async function runCancels(orders: NormalizedOrder[], scopeLabel: string, action: BulkAction) {
+    const surface = prefs.results;
     setBusy(true);
+    setCorner(null);
+    if (surface === "toast") {
+      setDialog(null);
+      setDialogResults(null);
+      setDialogProgress(null);
+      setCorner({ headline: progressHeadline(0, orders.length), running: true, failures: [] });
+    } else {
+      setDialog((current) =>
+        current?.intent === "confirm" ? current : { intent: "report", scopeLabel, action, orders, requireAck: false },
+      );
+      setDialogResults(null);
+      setDialogProgress({ done: 0, total: orders.length });
+    }
     const collected: CancelResultRow[] = [];
     try {
-      for (let index = 0; index < pending.orders.length; index += 1) {
-        const order = pending.orders[index];
+      for (let index = 0; index < orders.length; index += 1) {
+        const order = orders[index];
         if (!order) continue;
-        setProgress({ done: index, total: pending.orders.length });
+        if (surface === "toast") {
+          setCorner({ headline: progressHeadline(index, orders.length), running: true, failures: [] });
+        } else {
+          setDialogProgress({ done: index, total: orders.length });
+        }
         if (mode === "demo") {
           setRemoved((prev) => {
             const next = new Set(prev);
@@ -199,48 +251,48 @@ export function App() {
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Cancel run stopped early");
     } finally {
-      setProgress(null);
-      setResults(collected);
+      const counts = summarizeResults(collected);
+      const failures = collected.filter((row) => !row.ok);
+      if (surface === "toast") {
+        setDialog(null);
+        setDialogResults(null);
+        setDialogProgress(null);
+        setCorner({ headline: counts.headline, running: false, failures });
+      } else {
+        setDialogResults(collected);
+        setDialogProgress(null);
+      }
       setBusy(false);
     }
   }
 
   async function quickCancel(order: NormalizedOrder) {
+    const flow = cancelFlow(prefs, "row");
     const key = orderKey(order);
-    if (armedKey !== key) {
-      setArmedKey(key);
-      return;
-    }
-    setArmedKey(null);
-    setBusy(true);
-    try {
-      if (mode === "demo") {
-        setRemoved((prev) => {
-          const next = new Set(prev);
-          next.add(order.orderId);
-          return next;
-        });
-        setToast(`Demo cancel sent for #${order.orderId}. ${order.description}`);
-      } else {
-        const outcome = await cancelLiveOrder(order.accountHash, order.orderId);
-        setToast(
-          outcome.ok
-            ? `Cancelled #${order.orderId}.`
-            : `#${order.orderId} ${outcome.uncertain ? "uncertain" : "not cancelled"}: ${outcome.message}`,
-        );
-        await refreshLive();
+    if (flow.armRow) {
+      if (armedKey !== key) {
+        setArmedKey(key);
+        return;
       }
-    } catch (error) {
-      setToast(error instanceof Error ? error.message : "Cancel failed");
-    } finally {
-      setBusy(false);
+      setArmedKey(null);
     }
+    if (busy) return;
+    await runCancels([order], `${order.accountLabel} · #${order.orderId}`, "ALL");
+  }
+
+  function setConfirm(confirmBeforeCancel: ConfirmSetting) {
+    setPrefs((current) => ({ ...current, confirmBeforeCancel }));
+    if (confirmBeforeCancel === "off") setArmedKey(null);
+  }
+
+  function setResultsMode(results: ResultsSetting) {
+    setPrefs((current) => ({ ...current, results }));
   }
 
   const warnings = liveSnapshot?.warnings ?? [];
 
   return (
-    <div className="page">
+    <div className={prefs.confirmBeforeCancel === "on" ? "page" : "page instant-mode"}>
       <header className="top">
         <div className="brand">
           <span className="mark" aria-hidden="true">
@@ -313,6 +365,55 @@ export function App() {
             </a>
           )}
         </div>
+        <div className="pref-bar">
+          <div className={prefs.confirmBeforeCancel === "on" ? "pref" : "pref instant"}>
+            <span className="pref-label" id="confirm-label">
+              Confirm before cancel
+            </span>
+            <div className="mode" role="group" aria-labelledby="confirm-label">
+              <button
+                type="button"
+                className={prefs.confirmBeforeCancel === "on" ? "on" : ""}
+                aria-pressed={prefs.confirmBeforeCancel === "on"}
+                onClick={() => setConfirm("on")}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                className={prefs.confirmBeforeCancel === "off" ? "on" : ""}
+                aria-pressed={prefs.confirmBeforeCancel === "off"}
+                onClick={() => setConfirm("off")}
+              >
+                Off
+              </button>
+            </div>
+            {prefs.confirmBeforeCancel === "off" ? <span className="instant-tag">Instant</span> : null}
+          </div>
+          <div className="pref">
+            <span className="pref-label" id="results-label">
+              Results
+            </span>
+            <div className="mode" role="group" aria-labelledby="results-label">
+              <button
+                type="button"
+                className={prefs.results === "summary" ? "on" : ""}
+                aria-pressed={prefs.results === "summary"}
+                onClick={() => setResultsMode("summary")}
+              >
+                Full summary
+              </button>
+              <button
+                type="button"
+                className={prefs.results === "toast" ? "on" : ""}
+                aria-pressed={prefs.results === "toast"}
+                onClick={() => setResultsMode("toast")}
+              >
+                Corner toast
+              </button>
+            </div>
+          </div>
+        </div>
       </header>
 
       {mode === "demo" ? (
@@ -322,10 +423,13 @@ export function App() {
         </p>
       ) : (
         <p className="banner live">
-          Live mode. A confirmed cancel is sent to Schwab and cannot be undone. Deletes are paced to stay under the
-          app order throttle (default 100/minute per account).
+          Live mode. Cancels are sent to Schwab and cannot be undone. Deletes are paced to stay under the app order
+          throttle (default 100/minute per account).
         </p>
       )}
+      {prefs.confirmBeforeCancel === "off" ? (
+        <p className="banner instant">Confirm is off. Every cancel button sends immediately, with no dialog and no second click.</p>
+      ) : null}
       {authError ? <p className="banner bad">{authError}</p> : null}
       {loadError ? <p className="banner bad">{loadError}</p> : null}
       {warnings.map((warning) => (
@@ -333,15 +437,6 @@ export function App() {
           {warning}
         </p>
       ))}
-      {toast ? (
-        <p className="banner toast" role="status">
-          {toast}
-          <button type="button" className="text-button" onClick={() => setToast(null)}>
-            Dismiss
-          </button>
-        </p>
-      ) : null}
-
       <section className="stats">
         <div>
           <span>Working orders</span>
@@ -408,8 +503,11 @@ export function App() {
           onAction={(action) => ask(action)}
         />
         <p className="hint">
-          Counts follow the filters. Cancel ALL on this row asks for an extra confirmation because it covers every
-          matching order in view. Per-ticker buttons are the same seven actions, limited to that underlying.
+          Counts follow the filters.{" "}
+          {prefs.confirmBeforeCancel === "on"
+            ? "Cancel ALL on this row asks for an extra confirmation because it covers every matching order in view."
+            : "Confirm is off, so these buttons cancel immediately."}{" "}
+          Per-ticker buttons are the same seven actions, limited to that underlying.
         </p>
       </section>
 
@@ -442,6 +540,7 @@ export function App() {
               showHidden={showHidden}
               expanded={openSet().has(group.symbol)}
               busy={busy}
+              armCancels={cancelFlow(prefs, "row").armRow}
               armedKey={armedKey}
               onToggle={() => {
                 setExpanded(() => {
@@ -470,22 +569,34 @@ export function App() {
         </ul>
       </details>
 
-      {pending ? (
+      {dialog ? (
         <ConfirmDialog
-          scopeLabel={pending.scopeLabel}
-          action={pending.action}
-          orders={pending.orders}
-          requireAck={pending.requireAck}
+          scopeLabel={dialog.scopeLabel}
+          action={dialog.action}
+          orders={dialog.orders}
+          requireAck={dialog.requireAck}
+          intent={dialog.intent}
           busy={busy}
-          progress={progress}
-          results={results}
+          progress={dialogProgress}
+          results={dialogResults}
           onDismiss={() => {
             if (busy) return;
-            setPending(null);
-            setResults(null);
-            setProgress(null);
+            setDialog(null);
+            setDialogResults(null);
+            setDialogProgress(null);
           }}
-          onConfirm={() => void confirmBulk()}
+          onConfirm={() => {
+            if (!dialog || busy) return;
+            void runCancels(dialog.orders, dialog.scopeLabel, dialog.action);
+          }}
+        />
+      ) : null}
+      {corner ? (
+        <CornerToast
+          headline={corner.headline}
+          running={corner.running}
+          failures={corner.failures}
+          onDismiss={() => setCorner(null)}
         />
       ) : null}
     </div>
@@ -498,6 +609,14 @@ function parseMoney(raw: string): { value: number | null; invalid: boolean } {
   const value = Number(trimmed);
   if (!Number.isFinite(value) || value < 0) return { value: null, invalid: true };
   return { value, invalid: false };
+}
+
+function browserStorage(): { getItem(key: string): string | null } {
+  try {
+    return window.localStorage;
+  } catch {
+    return { getItem: () => null };
+  }
 }
 
 function readMode(): Mode {

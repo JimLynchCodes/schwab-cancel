@@ -20,6 +20,8 @@ interface ConfirmDialogProps {
   busy: boolean;
   progress: { done: number; total: number } | null;
   results: CancelResultRow[] | null;
+  /** "report" is the full summary after a cancel that was not confirmed in this dialog. */
+  intent?: "confirm" | "report";
   onDismiss: () => void;
   onConfirm: () => void;
 }
@@ -32,6 +34,7 @@ export function ConfirmDialog({
   busy,
   progress,
   results,
+  intent = "confirm",
   onDismiss,
   onConfirm,
 }: ConfirmDialogProps) {
@@ -63,7 +66,7 @@ export function ConfirmDialog({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <p className="kicker">{scopeLabel}</p>
-        <h2 id={titleId}>{results ? "Cancel results" : ACTION_LABELS[action]}</h2>
+        <h2 id={titleId}>{results ? "Cancel results" : intent === "report" ? "Cancelling" : ACTION_LABELS[action]}</h2>
         {results ? (
           <>
             <p className="lede">
@@ -120,7 +123,7 @@ export function ConfirmDialog({
                 );
               })}
             </ol>
-            {requireAck ? (
+            {intent === "report" ? null : requireAck ? (
               <label className="check ack">
                 <input
                   type="checkbox"
@@ -132,6 +135,7 @@ export function ConfirmDialog({
                 I understand this cancels every filtered working order currently in view.
               </label>
             ) : null}
+            {intent === "report" ? null : (
             <div className="dialog-actions">
               <button type="button" className="text-button" onClick={onDismiss} disabled={busy}>
                 Keep orders
@@ -146,6 +150,7 @@ export function ConfirmDialog({
                 {busy ? "Cancelling…" : `Cancel ${orders.length} ${orders.length === 1 ? "order" : "orders"}`}
               </button>
             </div>
+            )}
           </>
         )}
       </div>

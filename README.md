@@ -1,6 +1,6 @@
 # Order Kill Switch
 
-Cancel working [Charles Schwab](https://developer.schwab.com) orders without opening each ticket. Global **Super God** buttons act on every ticker. Each underlying that still has a working order gets the same buttons, plus an expandable order list with a two-click cancel on each row.
+Cancel working [Charles Schwab](https://developer.schwab.com) orders without opening each ticket. Global **Super God** buttons act on every ticker. Each underlying that still has a working order gets the same buttons, plus an expandable order list with a cancel button on each row.
 
 The browser never sees the app secret or the OAuth tokens. A small Express server exchanges the authorization code, refreshes tokens, and proxies the Trader and Market Data APIs. Schwab does not allow browser CORS, and the token endpoint requires the app secret.
 
@@ -25,14 +25,23 @@ Filters are instruction chips (OR: an order matches if any leg is selected) plus
 
 Account scope is separate from those filters. **All accounts** or one account, chosen in the header.
 
+## Header toggles
+
+Both switches sit in the top bar and are stored in `localStorage`.
+
+| Toggle | Default | On / Full summary | Off / Corner toast |
+| --- | --- | --- | --- |
+| Confirm before cancel | On | Bulk buttons open a dialog that lists every order. Global **Cancel ALL** also requires a checkbox. A row is two clicks: **Cancel**, then **Confirm** within 5 seconds. | Every cancel button (global, per-ticker, and per-row) sends immediately. No dialog, no checkbox, and no second click. The switch turns red, an **Instant** tag appears, and a banner says cancels are immediate. |
+| Results | Full summary | After the cancel, a modal lists every order as cancelled, failed, or uncertain. | A corner toast summarizes the run, for example `7 cancelled, 1 failed`. Failures stay listed until dismissed, with show/hide for the failed orders. The same toast is used for one order and for a bulk run. Successful toasts dismiss themselves after a few seconds. |
+
+The two settings are independent. Confirm can be off while results stay on the full summary, and the other way around.
+
 ## Safety
 
 Cancelling is not reversible.
 
-- Bulk actions open a dialog that lists every order id, description, value, and account. Global **Cancel ALL open orders** also requires a checkbox.
-- A single row is two clicks: **Cancel**, then **Confirm** within 5 seconds.
-- The dialog lists multi-leg and strategy orders that matched because one leg matched, and it names the other legs that will be cancelled with them.
-- After a bulk run, each order is reported as cancelled, failed, or uncertain. Uncertain means the DELETE timed out or Schwab returned a 5xx, so it is not retried. Refresh before trying that order again.
+- With confirm on, the dialog lists multi-leg and strategy orders that matched because one leg matched, and it names the other legs that will be cancelled with them.
+- Uncertain means the DELETE timed out or Schwab returned a 5xx, so it is not retried. Refresh before trying that order again. Uncertain orders are counted in the toast as well as in the full summary.
 - 401 responses are retried once after a token refresh. 429 responses wait and retry up to twice. Those responses mean Schwab did not accept the cancel.
 
 ## How orders are classified
