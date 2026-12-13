@@ -37,6 +37,17 @@ export interface SchwabOrder {
   remainingQuantity?: number;
   price?: number | string;
   stopPrice?: number | string;
+  /** Trailing stop: distance from the link basis. VALUE is dollars, PERCENT, or TICK. */
+  stopPriceOffset?: number | string;
+  stopPriceLinkType?: string;
+  stopPriceLinkBasis?: string;
+  /** STANDARD, BID, ASK, LAST, or MARK. Which quote fires the stop. */
+  stopType?: string;
+  activationPrice?: number | string;
+  /** Trailing stop limit: offset of the limit from its link basis. */
+  priceOffset?: number | string;
+  priceLinkType?: string;
+  priceLinkBasis?: string;
   orderLegCollection?: SchwabOrderLeg[];
   orderStrategyType?: string;
   orderId?: number | string;
@@ -108,6 +119,8 @@ export interface ChildSummary {
   stopPrice: number | null;
   instructions: string[];
   description: string;
+  /** Order type, limit/stop, and trail line. Null when the child has none of those. */
+  detail: string | null;
 }
 
 /** One Schwab order id we would DELETE. Strategy children are attached, not separate rows. */
@@ -135,6 +148,8 @@ export interface NormalizedOrder {
   isStrategy: boolean;
   strategyLabel: string | null;
   description: string;
+  /** Trail line when this order itself is a trailing stop. Null otherwise. */
+  trail: string | null;
   children: ChildSummary[];
   /** Descendant order ids cancelled as part of this parent, not via their own DELETE. */
   childOrderIds: number[];

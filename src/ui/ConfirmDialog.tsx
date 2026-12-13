@@ -118,6 +118,7 @@ export function ConfirmDialog({
                     <div className="confirm-sub">
                       #{order.orderId} · {order.status} · {formatOrderPrice(order)} · {order.accountLabel}
                     </div>
+                    {order.trail ? <div className="trail-line">{order.trail}</div> : null}
                     {note ? <p className="confirm-note">{note}</p> : null}
                   </li>
                 );
