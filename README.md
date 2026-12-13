@@ -23,7 +23,9 @@ Super God (all tickers in the selected accounts) and each ticker expose the same
 
 Filters are instruction chips (OR: an order matches if any leg is selected). The four open/close chips use the same classification as those buttons. The other chips match the raw instruction. Optional min and max dollar value follow. With a bound set, unknown-value orders are excluded unless **Include unknown value** is checked. Hidden orders are not cancelled. **Show orders hidden by filters** lists them greyed out; their row cancel still works, the bulk buttons do not include them.
 
-Account scope is separate from those filters. **All accounts** or one account, chosen in the header.
+Account scope is separate from those filters. **All** shows every linked account. Click one or more account chips to limit the view. Each account is its own section, with its masked number, type or nickname when Schwab sends them, its own seven buttons, and its tickers underneath. The Super God buttons still cover every account in the current view. A failed account stays on screen with its error and does not hide the others.
+
+Live orders are requested for every account on the token, with no status filter, back one year. Schwab only accepts about 60 days per request, so the year is loaded in chunks. A full page is split and requested again. Good-till-cancel orders entered months ago stay in the list when they are still cancelable.
 
 ## Header toggles
 

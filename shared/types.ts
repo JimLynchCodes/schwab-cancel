@@ -68,7 +68,12 @@ export interface AccountContext {
 
 export interface AccountSummary {
   hashValue: string;
+  /** Masked account number, for example ••••1234. */
   label: string;
+  /** Schwab securitiesAccount.type, such as MARGIN or CASH, when the account payload included it. */
+  type?: string | null;
+  /** Nickname from the account payload, when Schwab sent one. */
+  nickname?: string | null;
 }
 
 export type QuoteMap = Record<string, number>;

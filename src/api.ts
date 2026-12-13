@@ -13,7 +13,7 @@ export interface AuthStatus {
 
 export interface Snapshot {
   accounts: AccountSummary[];
-  books: Array<{ account: AccountSummary; orders: SchwabOrder[] }>;
+  books: Array<{ account: AccountSummary; orders: SchwabOrder[]; error?: string | null }>;
   quotes: Record<string, number>;
   /**
    * Positions per account hash. Null for an account means they did not load,
@@ -24,6 +24,12 @@ export interface Snapshot {
   fetchedAt: string;
 }
 
+export interface LoadedBook {
+  account: AccountSummary;
+  orders: NormalizedOrder[];
+  error: string | null;
+}
+
 export interface CancelOutcome {
   ok: boolean;
   uncertain: boolean;
@@ -31,15 +37,17 @@ export interface CancelOutcome {
   message: string;
 }
 
-export function normalizeSnapshot(snapshot: Snapshot): NormalizedOrder[] {
-  return snapshot.books.flatMap((book) =>
-    extractCancelTargets(
+export function normalizeSnapshot(snapshot: Snapshot): LoadedBook[] {
+  return snapshot.books.map((book) => ({
+    account: book.account,
+    error: book.error ?? null,
+    orders: extractCancelTargets(
       book.orders,
       { accountHash: book.account.hashValue, accountLabel: book.account.label },
       snapshot.quotes,
       snapshot.positions?.[book.account.hashValue] ?? null,
     ),
-  );
+  }));
 }
 
 export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { cancelLiveOrder, fetchAuthStatus, fetchSnapshot, logoutLive, normalizeSnapshot, type AuthStatus, type Snapshot } from "./api";
-import { demoAccounts, demoWorkingOrders } from "./demoData";
+import { cancelLiveOrder, fetchAuthStatus, fetchSnapshot, logoutLive, normalizeSnapshot, type AuthStatus, type LoadedBook, type Snapshot } from "./api";
+import { demoBooks } from "./demoData";
 import { formatMoney, orderKey } from "./format";
 import {
   CANCEL_COUNT_KEYS,
@@ -50,10 +50,10 @@ export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [liveSnapshot, setLiveSnapshot] = useState<Snapshot | null>(null);
-  const [liveOrders, setLiveOrders] = useState<NormalizedOrder[]>([]);
+  const [liveBooks, setLiveBooks] = useState<LoadedBook[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [accountHash, setAccountHash] = useState("all");
+  const [accountSelection, setAccountSelection] = useState<"all" | string[]>("all");
   const [instructions, setInstructions] = useState<string[]>([]);
   const [minRaw, setMinRaw] = useState("");
   const [maxRaw, setMaxRaw] = useState("");
@@ -76,13 +76,13 @@ export function App() {
     setAuth(status);
     if (!status.authenticated) {
       setLiveSnapshot(null);
-      setLiveOrders([]);
+      setLiveBooks([]);
       return status;
     }
     const snapshot = await fetchSnapshot(signal);
     if (signal?.aborted) return status;
     setLiveSnapshot(snapshot);
-    setLiveOrders(normalizeSnapshot(snapshot));
+    setLiveBooks(normalizeSnapshot(snapshot));
     setLoadError(null);
     return status;
   }, []);
@@ -171,32 +171,55 @@ export function App() {
     [instructions, includeUnknownValue, minParsed.invalid, minParsed.value, maxParsed.invalid, maxParsed.value],
   );
 
-  const accounts = mode === "demo" ? demoAccounts : (liveSnapshot?.accounts ?? []);
-  const effectiveAccount = accounts.some((account) => account.hashValue === accountHash) ? accountHash : "all";
-  const allOrders = useMemo(
-    () => (mode === "demo" ? demoWorkingOrders(removed) : liveOrders),
-    [mode, removed, liveOrders],
+  const books = useMemo(() => (mode === "demo" ? demoBooks(removed) : liveBooks), [mode, removed, liveBooks]);
+  const accounts = useMemo(() => books.map((book) => book.account), [books]);
+  const visibleBooks = useMemo(() => {
+    if (accountSelection === "all") return books;
+    const chosen = new Set(accountSelection);
+    return books.filter((book) => chosen.has(book.account.hashValue));
+  }, [accountSelection, books]);
+  const scoped = useMemo(() => visibleBooks.flatMap((book) => book.orders), [visibleBooks]);
+  const sections = useMemo(
+    () => visibleBooks.map((book) => ({ ...book, groups: groupByUnderlying(book.orders) })),
+    [visibleBooks],
   );
-  const scoped = useMemo(
-    () => (effectiveAccount === "all" ? allOrders : allOrders.filter((order) => order.accountHash === effectiveAccount)),
-    [effectiveAccount, allOrders],
-  );
-  const groups = useMemo(() => groupByUnderlying(scoped), [scoped]);
   const totals = sumKnownValue(scoped);
   const shown = filtersBlocked ? scoped.length : applyFilters(scoped, filters).length;
   const hiddenCount = scoped.length - shown;
-  const selectedAccount = accounts.find((account) => account.hashValue === effectiveAccount);
+  const accountScopeLabel =
+    accountSelection === "all"
+      ? "All accounts"
+      : visibleBooks.map((book) => book.account.label).join(", ") || "Accounts";
+
+  function tickerKey(accountHash: string, symbol: string): string {
+    return `${accountHash}:${symbol}`;
+  }
 
   function openSet(): Set<string> {
     if (expanded) return expanded;
-    return new Set(groups[0] ? [groups[0].symbol] : []);
+    const first = sections[0];
+    const symbol = first?.groups[0]?.symbol;
+    return new Set(first && symbol ? [tickerKey(first.account.hashValue, symbol)] : []);
   }
 
-  function ask(action: BulkAction, ticker?: string) {
+  function toggleAccount(hash: string) {
+    setAccountSelection((current) => {
+      if (current === "all") return [hash];
+      const next = current.includes(hash) ? current.filter((item) => item !== hash) : [...current, hash];
+      return next.length === 0 ? "all" : next;
+    });
+    setExpanded(null);
+  }
+
+  function ask(action: BulkAction, ticker?: string, accountHash?: string) {
     if (filtersBlocked || busy) return;
-    const selected = selectForBulk(scoped, action, filters, ticker);
+    const pool = accountHash ? scoped.filter((order) => order.accountHash === accountHash) : scoped;
+    const selected = selectForBulk(pool, action, filters, ticker);
     if (selected.length === 0) return;
-    const scopeLabel = ticker ?? (effectiveAccount === "all" ? "All accounts · all tickers" : `${selectedAccount?.label ?? "Account"} · all tickers`);
+    const accountLabel = accountHash
+      ? (accounts.find((account) => account.hashValue === accountHash)?.label ?? "Account")
+      : accountScopeLabel;
+    const scopeLabel = ticker ? `${accountLabel} · ${ticker}` : `${accountLabel} · all tickers`;
     const flow = cancelFlow(prefs, !ticker && action === "ALL" ? "global-all" : "scoped");
     if (flow.confirm) {
       setDialogResults(null);
@@ -361,20 +384,6 @@ export function App() {
                 Schwab
               </button>
             </div>
-            <label className="account">
-              Account
-              <select
-                value={effectiveAccount}
-                onChange={(event) => setAccountHash(event.target.value)}
-              >
-                <option value="all">All accounts</option>
-                {accounts.map((account) => (
-                  <option key={account.hashValue} value={account.hashValue}>
-                    {account.label}
-                  </option>
-                ))}
-              </select>
-            </label>
             {mode === "demo" ? (
               <button type="button" className="text-button" onClick={() => setRemoved(new Set())}>
                 Reset demo book
@@ -400,7 +409,7 @@ export function App() {
                   onClick={() => {
                     void logoutLive().then(() => {
                       setAuth((current) => (current ? { ...current, authenticated: false } : current));
-                      setLiveOrders([]);
+                      setLiveBooks([]);
                       setLiveSnapshot(null);
                     });
                   }}
@@ -465,6 +474,35 @@ export function App() {
           </div>
         </div>
       </header>
+
+      <div className="account-filter" role="group" aria-label="Accounts">
+        <span className="pref-label">Accounts</span>
+        <button
+          type="button"
+          className={accountSelection === "all" ? "chip on" : "chip"}
+          aria-pressed={accountSelection === "all"}
+          onClick={() => {
+            setAccountSelection("all");
+            setExpanded(null);
+          }}
+        >
+          All
+        </button>
+        {accounts.map((account) => {
+          const on = accountSelection !== "all" && accountSelection.includes(account.hashValue);
+          return (
+            <button
+              key={account.hashValue}
+              type="button"
+              className={on ? "chip on" : "chip"}
+              aria-pressed={on}
+              onClick={() => toggleAccount(account.hashValue)}
+            >
+              {account.label}
+            </button>
+          );
+        })}
+      </div>
 
       {mode === "demo" ? (
         <p className="banner demo">
@@ -541,7 +579,7 @@ export function App() {
             <h2>All tickers in this account scope</h2>
           </div>
           <p className="scope">
-            {effectiveAccount === "all" ? "All accounts" : (selectedAccount?.label ?? "Account")}
+            {accountScopeLabel}
             {filtersBlocked ? " · bulk paused" : ` · ${shown} orders match`}
           </p>
         </div>
@@ -558,7 +596,7 @@ export function App() {
           {prefs.confirmBeforeCancel === "on"
             ? "Cancel ALL on this row asks for an extra confirmation because it covers every matching order in view."
             : "Confirm is off, so these buttons cancel immediately."}{" "}
-          Per-ticker buttons are the same seven actions, limited to that underlying.
+          Each account below has the same seven actions, then the same buttons again per ticker in that account. A ticker button cancels only that account.
         </p>
       </section>
 
@@ -584,32 +622,62 @@ export function App() {
 
       {loading ? <p className="hint loading">Loading working orders…</p> : null}
 
-      <section className="tickers" aria-label="Working orders by ticker">
-        {groups.length === 0 && !loading ? (
-          <p className="empty-state">No cancelable working orders in this scope.</p>
+      <section className="accounts" aria-label="Orders by account">
+        {sections.length === 0 && !loading ? (
+          <p className="empty-state">No accounts in this view.</p>
         ) : (
-          groups.map((group) => (
-            <TickerSection
-              key={group.symbol}
-              group={group}
-              filters={filters}
-              filtersBlocked={filtersBlocked}
-              showHidden={showHidden}
-              expanded={openSet().has(group.symbol)}
-              busy={busy}
-              armCancels={cancelFlow(prefs, "row").armRow}
-              armedKey={armedKey}
-              onToggle={() => {
-                setExpanded(() => {
-                  const next = new Set(openSet());
-                  if (next.has(group.symbol)) next.delete(group.symbol);
-                  else next.add(group.symbol);
-                  return next;
-                });
-              }}
-              onAction={(action) => ask(action, group.symbol)}
-              onQuickCancel={(order) => void quickCancel(order)}
-            />
+          sections.map((section) => (
+            <section key={section.account.hashValue} className="account-block panel">
+              <header className="account-head">
+                <div>
+                  <p className="kicker">Account</p>
+                  <h2>{section.account.label}</h2>
+                  <p className="scope">
+                    {[section.account.nickname, section.account.type].filter(Boolean).join(" · ") || "Linked Schwab account"}
+                    {` · ${section.orders.length} ${section.orders.length === 1 ? "order" : "orders"}`}
+                  </p>
+                </div>
+              </header>
+              {section.error ? <p className="banner bad">{section.error}</p> : null}
+              <ActionButtons
+                orders={filtersBlocked ? [] : applyFilters(section.orders, filters)}
+                filters={filtersBlocked ? { ...EMPTY_FILTERS, minValue: 1, maxValue: 0 } : filters}
+                filtersBlocked={filtersBlocked || section.error != null}
+                busy={busy || (mode === "live" && !auth?.authenticated)}
+                label={`Cancel in ${section.account.label}`}
+                onAction={(action) => ask(action, undefined, section.account.hashValue)}
+              />
+              {section.groups.length === 0 && !section.error ? (
+                <p className="empty-row">No cancelable orders in this account.</p>
+              ) : (
+                section.groups.map((group) => {
+                  const key = tickerKey(section.account.hashValue, group.symbol);
+                  return (
+                    <TickerSection
+                      key={key}
+                      group={group}
+                      filters={filters}
+                      filtersBlocked={filtersBlocked}
+                      showHidden={showHidden}
+                      expanded={openSet().has(key)}
+                      busy={busy}
+                      armCancels={cancelFlow(prefs, "row").armRow}
+                      armedKey={armedKey}
+                      onToggle={() => {
+                        setExpanded(() => {
+                          const next = new Set(openSet());
+                          if (next.has(key)) next.delete(key);
+                          else next.add(key);
+                          return next;
+                        });
+                      }}
+                      onAction={(action) => ask(action, group.symbol, section.account.hashValue)}
+                      onQuickCancel={(order) => void quickCancel(order)}
+                    />
+                  );
+                })
+              )}
+            </section>
           ))
         )}
       </section>
@@ -617,7 +685,7 @@ export function App() {
       <details className="notes">
         <summary>How an order gets on a button</summary>
         <ul>
-          <li>Only working statuses are listed. Filled, canceled, rejected, expired, replaced, and in-flight cancel or replace orders are omitted. An explicit Schwab <code>cancelable: false</code> is also omitted.</li>
+          <li>Orders are loaded for every linked account, grouped under that account. Filled, canceled, rejected, expired, replaced, and orders already pending cancel are omitted. Replace and recall orders stay listed. An explicit Schwab <code>cancelable: false</code> is also omitted. Good-till-cancel orders are requested back one year.</li>
           <li>Buy includes BUY, BUY_TO_COVER, BUY_TO_OPEN, and BUY_TO_CLOSE. Sell includes SELL, SELL_SHORT, SELL_SHORT_EXEMPT, SELL_TO_OPEN, and SELL_TO_CLOSE. EXCHANGE is only on All.</li>
           <li>Buy to open, buy to close, sell to open, and sell to close follow the leg, not only an option instruction. OPENING or CLOSING plus BUY or SELL decides those. SELL_SHORT and SELL_SHORT_EXEMPT are sell to open. BUY_TO_COVER is buy to close. A plain BUY or SELL marked AUTOMATIC, UNKNOWN, or with no effect uses current positions when they loaded: buying a short is buy to close, buying flat or long is buy to open, selling a long is sell to close, and selling flat or short is sell to open. If positions did not load, that leg stays unknown open/close and those four buttons skip it.</li>
           <li>Multi-leg orders match when any leg matches. The cancel is for the whole order.</li>

@@ -71,6 +71,32 @@ describe("cancelable statuses", () => {
     }
   });
 
+  it("keeps replace and recall orders, and any other non-terminal status", () => {
+    expect(isCancelableOrder(order({ orderId: 1, status: "PENDING_REPLACE", cancelable: true }))).toBe(true);
+    expect(isCancelableOrder(order({ orderId: 1, status: "PENDING_RECALL" }))).toBe(true);
+    expect(isCancelableOrder(order({ orderId: 1, status: "AWAITING_CONDITION", cancelable: undefined }))).toBe(true);
+    expect(isCancelableOrder(order({ orderId: 1, status: "PENDING_REPLACE", cancelable: false }))).toBe(false);
+  });
+
+  it("still groups an order whose symbol is not a plain ticker", () => {
+    const rows = extractCancelTargets(
+      [
+        order({
+          orderId: 1,
+          orderLegCollection: [leg("BUY", 10, "SWVXX", "MUTUAL_FUND")],
+        }),
+        order({
+          orderId: 2,
+          orderLegCollection: [leg("BUY_TO_OPEN", 1, "NOTANOPTION", "OPTION")],
+        }),
+      ],
+      account,
+    );
+    const groups = groupByUnderlying(rows);
+    expect(groups.map((group) => group.symbol).sort()).toEqual(["NOTANOPTION", "SWVXX"]);
+    expect(groups.every((group) => group.orders.length === 1)).toBe(true);
+  });
+
   it("honors an explicit cancelable false on a working order", () => {
     expect(isCancelableOrder(order({ orderId: 1, status: "WORKING", cancelable: false }))).toBe(false);
   });
