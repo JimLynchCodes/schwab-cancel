@@ -36,7 +36,7 @@ Both switches sit in the top bar and are stored in `localStorage`.
 
 The two settings are independent. Confirm can be off while results stay on the full summary, and the other way around.
 
-The header shows **Total orders cancelled**. Demo cancels and Schwab cancels are stored separately (`killswitch-cancelled-demo` and `killswitch-cancelled-live` in the browser), so practicing in demo mode does not increase the Schwab total. Only cancels the app recorded as successful are counted. Failed and uncertain cancels are not. The smaller number next to it is this visit only and resets when you reload. **Reset** clears the saved total for the mode you are in, after you confirm, and leaves the session number alone.
+The header shows **Total orders cancelled**. Demo cancels and Schwab cancels are stored separately in the browser, so practicing in demo mode does not increase the Schwab total. Only cancels the app recorded as successful are counted. Failed and uncertain cancels are not. The smaller number next to it is this visit only and resets when you reload. **Reset** clears the saved total for the mode you are in, after you confirm, and leaves the session number alone.
 
 ## Safety
 

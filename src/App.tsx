@@ -326,144 +326,141 @@ export function App() {
     <div className={prefs.confirmBeforeCancel === "on" ? "page" : "page instant-mode"}>
       <header className="top">
         <div className="brand">
-          <span className="mark" aria-hidden="true">
-            SC
-          </span>
-          <div className="brand-copy">
-            <h1>Schwab Cancel</h1>
-            <p className="tagline">—FINALLY— a fast and easy way to cancel your working orders in your Schwab brokerage account.</p>
-            <p className="disclaimer">(open source software, not affiliated with Schwab, use at your own risk)</p>
-          </div>
+          <h1>Schwab Cancel</h1>
+          <p className="tagline">—FINALLY— a fast and easy way to cancel your working orders in your Schwab brokerage account.</p>
+          <p className="disclaimer">(open source software, not affiliated with Schwab, use at your own risk)</p>
         </div>
-        <div className="cancel-tally" aria-live="polite">
-          <span className="pref-label">Total orders cancelled</span>
-          <strong>{savedCancels[mode === "demo" ? "demo" : "live"].toLocaleString("en-US")}</strong>
-          <span className="tally-note">
-            {mode === "demo" ? "demo book" : "Schwab"}
-            {" · "}
-            {sessionCancels[mode === "demo" ? "demo" : "live"].toLocaleString("en-US")} this session
-          </span>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => {
-              const which = mode === "demo" ? "demo" : "live";
-              const label = which === "demo" ? "demo" : "Schwab";
-              if (!window.confirm(`Reset the saved ${label} cancel count to zero? This session's count stays.`)) return;
-              setSavedCancels((current) => ({ ...current, [which]: 0 }));
-            }}
-          >
-            Reset
-          </button>
-        </div>
-        <div className="top-controls">
-          <div className="mode" role="group" aria-label="Data source">
-            <button type="button" className={mode === "demo" ? "on" : ""} onClick={() => setMode("demo")}>
-              Demo
-            </button>
-            <button type="button" className={mode === "live" ? "on" : ""} onClick={() => setMode("live")}>
-              Schwab
-            </button>
-          </div>
-          <label className="account">
-            Account
-            <select
-              value={effectiveAccount}
-              onChange={(event) => setAccountHash(event.target.value)}
-            >
-              <option value="all">All accounts</option>
-              {accounts.map((account) => (
-                <option key={account.hashValue} value={account.hashValue}>
-                  {account.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {mode === "demo" ? (
-            <button type="button" className="text-button" onClick={() => setRemoved(new Set())}>
-              Reset demo book
-            </button>
-          ) : auth?.authenticated ? (
-            <>
-              <button
-                type="button"
-                className="text-button"
-                disabled={loading || busy}
-                onClick={() => {
-                  setLoading(true);
-                  void refreshLive()
-                    .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Refresh failed"))
-                    .finally(() => setLoading(false));
-                }}
-              >
-                Refresh
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => {
-                  void logoutLive().then(() => {
-                    setAuth((current) => (current ? { ...current, authenticated: false } : current));
-                    setLiveOrders([]);
-                    setLiveSnapshot(null);
-                  });
-                }}
-              >
-                Sign out
-              </button>
-            </>
-          ) : (
-            <a className="connect" href={apiUrl("/api/auth/login")}>
-              Connect Schwab
-            </a>
-          )}
-        </div>
-        <div className="pref-bar">
-          <div className={prefs.confirmBeforeCancel === "on" ? "pref" : "pref instant"}>
-            <span className="pref-label" id="confirm-label">
-              Confirm before cancel
+        <div className="desk-meta">
+          <div className="cancel-tally" aria-live="polite">
+            <span className="pref-label">Total orders cancelled</span>
+            <strong>{savedCancels[mode === "demo" ? "demo" : "live"].toLocaleString("en-US")}</strong>
+            <span className="tally-note">
+              {mode === "demo" ? "demo book" : "Schwab"}
+              {" · "}
+              {sessionCancels[mode === "demo" ? "demo" : "live"].toLocaleString("en-US")} this session
             </span>
-            <div className="mode" role="group" aria-labelledby="confirm-label">
-              <button
-                type="button"
-                className={prefs.confirmBeforeCancel === "on" ? "on" : ""}
-                aria-pressed={prefs.confirmBeforeCancel === "on"}
-                onClick={() => setConfirm("on")}
-              >
-                On
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                const which = mode === "demo" ? "demo" : "live";
+                const label = which === "demo" ? "demo" : "Schwab";
+                if (!window.confirm(`Reset the saved ${label} cancel count to zero? This session's count stays.`)) return;
+                setSavedCancels((current) => ({ ...current, [which]: 0 }));
+              }}
+            >
+              Reset
+            </button>
+          </div>
+          <div className="top-controls">
+            <div className="mode" role="group" aria-label="Data source">
+              <button type="button" className={mode === "demo" ? "on" : ""} onClick={() => setMode("demo")}>
+                Demo
               </button>
-              <button
-                type="button"
-                className={prefs.confirmBeforeCancel === "off" ? "on" : ""}
-                aria-pressed={prefs.confirmBeforeCancel === "off"}
-                onClick={() => setConfirm("off")}
-              >
-                Off
+              <button type="button" className={mode === "live" ? "on" : ""} onClick={() => setMode("live")}>
+                Schwab
               </button>
             </div>
-            {prefs.confirmBeforeCancel === "off" ? <span className="instant-tag">Instant</span> : null}
+            <label className="account">
+              Account
+              <select
+                value={effectiveAccount}
+                onChange={(event) => setAccountHash(event.target.value)}
+              >
+                <option value="all">All accounts</option>
+                {accounts.map((account) => (
+                  <option key={account.hashValue} value={account.hashValue}>
+                    {account.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {mode === "demo" ? (
+              <button type="button" className="text-button" onClick={() => setRemoved(new Set())}>
+                Reset demo book
+              </button>
+            ) : auth?.authenticated ? (
+              <>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={loading || busy}
+                  onClick={() => {
+                    setLoading(true);
+                    void refreshLive()
+                      .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Refresh failed"))
+                      .finally(() => setLoading(false));
+                  }}
+                >
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    void logoutLive().then(() => {
+                      setAuth((current) => (current ? { ...current, authenticated: false } : current));
+                      setLiveOrders([]);
+                      setLiveSnapshot(null);
+                    });
+                  }}
+                >
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <a className="connect" href={apiUrl("/api/auth/login")}>
+                Connect Schwab
+              </a>
+            )}
           </div>
-          <div className="pref">
-            <span className="pref-label" id="results-label">
-              Results
-            </span>
-            <div className="mode" role="group" aria-labelledby="results-label">
-              <button
-                type="button"
-                className={prefs.results === "summary" ? "on" : ""}
-                aria-pressed={prefs.results === "summary"}
-                onClick={() => setResultsMode("summary")}
-              >
-                Full summary
-              </button>
-              <button
-                type="button"
-                className={prefs.results === "toast" ? "on" : ""}
-                aria-pressed={prefs.results === "toast"}
-                onClick={() => setResultsMode("toast")}
-              >
-                Corner toast
-              </button>
+          <div className="pref-bar">
+            <div className={prefs.confirmBeforeCancel === "on" ? "pref" : "pref instant"}>
+              <span className="pref-label" id="confirm-label">
+                Confirm before cancel
+              </span>
+              <div className="mode" role="group" aria-labelledby="confirm-label">
+                <button
+                  type="button"
+                  className={prefs.confirmBeforeCancel === "on" ? "on" : ""}
+                  aria-pressed={prefs.confirmBeforeCancel === "on"}
+                  onClick={() => setConfirm("on")}
+                >
+                  On
+                </button>
+                <button
+                  type="button"
+                  className={prefs.confirmBeforeCancel === "off" ? "on" : ""}
+                  aria-pressed={prefs.confirmBeforeCancel === "off"}
+                  onClick={() => setConfirm("off")}
+                >
+                  Off
+                </button>
+              </div>
+              {prefs.confirmBeforeCancel === "off" ? <span className="instant-tag">Instant</span> : null}
+            </div>
+            <div className="pref">
+              <span className="pref-label" id="results-label">
+                Results
+              </span>
+              <div className="mode" role="group" aria-labelledby="results-label">
+                <button
+                  type="button"
+                  className={prefs.results === "summary" ? "on" : ""}
+                  aria-pressed={prefs.results === "summary"}
+                  onClick={() => setResultsMode("summary")}
+                >
+                  Full summary
+                </button>
+                <button
+                  type="button"
+                  className={prefs.results === "toast" ? "on" : ""}
+                  aria-pressed={prefs.results === "toast"}
+                  onClick={() => setResultsMode("toast")}
+                >
+                  Corner toast
+                </button>
+              </div>
             </div>
           </div>
         </div>
