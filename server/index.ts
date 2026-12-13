@@ -6,12 +6,20 @@ import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { credentialsConfigured, describeMissingLiveSettings, loadConfig } from "./env";
+import { appReturnUrl, authHints, decideCallback, formatAuthorizeLog, maskAuthorizeUrl } from "./oauth";
 import { SchwabClient, SchwabRequestError } from "./schwab";
 
 const config = loadConfig();
 if (config.missingLive.length > 0) {
   console.warn(describeMissingLiveSettings(config.missingLive));
+} else {
+  console.log(formatAuthorizeLog({
+    authBaseUrl: config.authBaseUrl,
+    clientId: config.clientId,
+    redirectUri: config.callbackUrl,
+  }));
 }
+for (const warning of config.callbackWarnings) console.warn(warning);
 const schwab = new SchwabClient(config);
 const pendingStates = new Map<string, number>();
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -54,6 +62,30 @@ app.get("/api/auth/status", (_req, res) => {
   res.json(schwab.authStatus());
 });
 
+app.get("/api/auth/debug", (_req, res) => {
+  if (process.env.NODE_ENV === "production" && process.env.SCHWAB_AUTH_DEBUG !== "1") {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  const httpsEnabled = Boolean(config.sslCertPath && config.sslKeyPath);
+  res.json({
+    redirectUri: config.callbackUrl,
+    authorizeUrlMasked: credentialsConfigured(config)
+      ? maskAuthorizeUrl(schwab.authorizationUrl("redacted"))
+      : null,
+    httpsEnabled,
+    certConfigured: httpsEnabled,
+    appOrigin: config.appOrigin,
+    missing: config.missingLive,
+    hints: authHints({
+      callbackUrl: config.callbackUrl,
+      missing: config.missingLive,
+      httpsEnabled,
+      appOrigin: config.appOrigin,
+    }),
+  });
+});
+
 app.get("/api/auth/login", (_req, res) => {
   if (!credentialsConfigured(config)) {
     redirectToApp(res, { authError: describeMissingLiveSettings(config.missingLive) });
@@ -66,26 +98,24 @@ app.get("/api/auth/login", (_req, res) => {
 });
 
 app.get("/api/auth/callback", async (req, res, next) => {
+  const state = singleQuery(req.query.state);
+  const expiry = state ? pendingStates.get(state) : undefined;
+  if (state) pendingStates.delete(state);
+  const expected = new Set<string>();
+  if (state && expiry != null && expiry >= Date.now()) expected.add(state);
   try {
-    const oauthError = singleQuery(req.query.error);
-    if (oauthError) {
-      const description = singleQuery(req.query.error_description) ?? oauthError;
-      redirectToApp(res, { authError: description });
+    const decision = decideCallback({
+      error: singleQuery(req.query.error),
+      errorDescription: singleQuery(req.query.error_description),
+      state,
+      code: singleQuery(req.query.code),
+      expectedStates: expected,
+    });
+    if (decision.kind === "error") {
+      redirectToApp(res, { authError: decision.message });
       return;
     }
-    const state = singleQuery(req.query.state);
-    const code = singleQuery(req.query.code);
-    const expiry = state ? pendingStates.get(state) : undefined;
-    if (state) pendingStates.delete(state);
-    if (!state || expiry == null || expiry < Date.now()) {
-      redirectToApp(res, { authError: "Login session expired. Start the Schwab sign-in again." });
-      return;
-    }
-    if (!code) {
-      redirectToApp(res, { authError: "Schwab did not return an authorization code." });
-      return;
-    }
-    await schwab.exchangeCode(code);
+    await schwab.exchangeCode(decision.code);
     redirectToApp(res, { connected: "1" });
   } catch (error) {
     if (error instanceof SchwabRequestError) {
@@ -150,9 +180,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 function redirectToApp(res: Response, params: Record<string, string>): void {
-  const url = new URL(config.appOrigin);
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  res.redirect(url.toString());
+  res.redirect(appReturnUrl(config.appOrigin, params));
 }
 
 function singleQuery(value: unknown): string | undefined {
@@ -169,22 +197,22 @@ function pruneStates(): void {
 }
 
 function listen(): void {
-  const onListening = () => {
-    const scheme = config.sslCertPath && config.sslKeyPath ? "https" : "http";
-    console.log(`API listening on ${scheme}://${config.host}:${config.port}`);
+  const onListening = (label: string) => () => {
+    console.log(label);
   };
   if (config.sslCertPath && config.sslKeyPath) {
-    const server = https.createServer(
-      {
-        cert: fs.readFileSync(config.sslCertPath),
-        key: fs.readFileSync(config.sslKeyPath),
-      },
-      app,
-    );
-    server.listen(config.port, config.host, onListening);
+    https
+      .createServer(
+        {
+          cert: fs.readFileSync(config.sslCertPath),
+          key: fs.readFileSync(config.sslKeyPath),
+        },
+        app,
+      )
+      .listen(config.port, config.host, onListening(`API listening on https://${config.host}:${config.port}`));
     return;
   }
-  http.createServer(app).listen(config.port, config.host, onListening);
+  http.createServer(app).listen(config.port, config.host, onListening(`API listening on http://${config.host}:${config.port}`));
 }
 
 listen();

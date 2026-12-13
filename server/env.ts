@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { callbackWarnings } from "./oauth";
 
 /** Official Schwab hosts. Used only when the matching env var is unset. */
 export const DEFAULT_AUTH_BASE_URL = "https://api.schwabapi.com/v1/oauth";
@@ -36,6 +37,8 @@ export interface AppConfig {
   marketDataBaseUrl: string;
   /** Names of LIVE_SETTING_NAMES that are blank. Values are never included. */
   missingLive: string[];
+  /** Plain-language callback problems. Does not include secrets. */
+  callbackWarnings: string[];
 }
 
 export interface ConfigResult {
@@ -63,8 +66,25 @@ export function loadEnvFile(filePath = path.resolve(process.cwd(), ".env")): voi
   }
 }
 
+/** Trim, drop a BOM or CR, and remove one pair of wrapping quotes from a copied secret. */
+export function cleanCredential(raw: string | undefined): string {
+  let value = (raw ?? "").replace(/^\uFEFF/, "").replace(/\r/g, "").trim();
+  if (
+    (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+    (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
 export function missingLiveSettings(env: EnvMap): string[] {
-  return LIVE_SETTING_NAMES.filter((name) => !env[name]?.trim());
+  const present = {
+    SCHWAB_CLIENT_ID: cleanCredential(env.SCHWAB_CLIENT_ID),
+    SCHWAB_CLIENT_SECRET: cleanCredential(env.SCHWAB_CLIENT_SECRET),
+    SCHWAB_CALLBACK_URL: cleanCredential(env.SCHWAB_CALLBACK_URL),
+  };
+  return LIVE_SETTING_NAMES.filter((name) => present[name].length === 0);
 }
 
 export function describeMissingLiveSettings(missing: readonly string[]): string {
@@ -89,12 +109,12 @@ export function buildConfig(env: EnvMap): ConfigResult {
     errors,
   );
   const appOrigin = httpOrigin(env.APP_ORIGIN, "APP_ORIGIN", DEFAULT_APP_ORIGIN, errors);
-  const callbackRaw = env.SCHWAB_CALLBACK_URL?.trim() ?? "";
+  const callbackRaw = cleanCredential(env.SCHWAB_CALLBACK_URL);
   let callbackUrl = "";
   if (callbackRaw) {
     const parsed = parseUrl(callbackRaw, "SCHWAB_CALLBACK_URL", true);
-    if ("url" in parsed) callbackUrl = parsed.url;
-    else errors.push(parsed.error);
+    if ("error" in parsed) errors.push(parsed.error);
+    else callbackUrl = callbackRaw;
   }
 
   const port = readInt(env.SERVER_PORT, "SERVER_PORT", DEFAULT_PORT, 1, 65535, errors);
@@ -116,8 +136,8 @@ export function buildConfig(env: EnvMap): ConfigResult {
   );
 
   const config: AppConfig = {
-    clientId: env.SCHWAB_CLIENT_ID?.trim() ?? "",
-    clientSecret: env.SCHWAB_CLIENT_SECRET?.trim() ?? "",
+    clientId: cleanCredential(env.SCHWAB_CLIENT_ID),
+    clientSecret: cleanCredential(env.SCHWAB_CLIENT_SECRET),
     callbackUrl,
     appOrigin,
     host: env.HOST?.trim() || DEFAULT_HOST,
@@ -131,6 +151,7 @@ export function buildConfig(env: EnvMap): ConfigResult {
     traderBaseUrl,
     marketDataBaseUrl,
     missingLive,
+    callbackWarnings: callbackWarnings(callbackUrl),
   };
   return { config, errors };
 }

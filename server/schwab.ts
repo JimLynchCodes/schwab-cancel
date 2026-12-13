@@ -4,6 +4,7 @@ import { marksFromSchwabQuoteResponse } from "../shared/quotes";
 import { RequestPacer } from "../shared/rateLimit";
 import type { AccountSummary, QuoteMap, SchwabOrder } from "../shared/types";
 import type { AppConfig } from "./env";
+import { buildAuthorizeUrl } from "./oauth";
 import { TokenStore, refreshExpiresAt, type StoredTokens } from "./tokens";
 
 /** Stay inside the OpenAPI "within 60 days" window for fromEnteredTime. */
@@ -81,14 +82,12 @@ export class SchwabClient {
   }
 
   authorizationUrl(state: string): string {
-    const url = new URL(`${this.config.authBaseUrl}/authorize`);
-    url.searchParams.set("client_id", this.config.clientId);
-    url.searchParams.set("redirect_uri", this.config.callbackUrl);
-    // Schwab's sample URL omits response_type. Authorization-code OAuth requires it,
-    // and the common Schwab clients send it.
-    url.searchParams.set("response_type", "code");
-    url.searchParams.set("state", state);
-    return url.toString();
+    return buildAuthorizeUrl({
+      authBaseUrl: this.config.authBaseUrl,
+      clientId: this.config.clientId,
+      redirectUri: this.config.callbackUrl,
+      state,
+    });
   }
 
   async exchangeCode(code: string): Promise<void> {

@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { viteProxySecure } from "./server/oauth";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
@@ -17,6 +18,9 @@ export default defineConfig(({ mode }) => {
         "/api": {
           target: proxyTarget,
           changeOrigin: true,
+          // Node does not use the macOS trust store, so an mkcert cert for 127.0.0.1
+          // fails verification. Only loopback HTTPS skips that check.
+          secure: viteProxySecure(proxyTarget),
         },
       },
     },

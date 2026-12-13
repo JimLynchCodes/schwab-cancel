@@ -2,7 +2,7 @@
   "name": "schwab-cancel",
   "private": true,
   "version": "0.1.0",
-  "description": "Cancel working Charles Schwab orders quickly, with global and per-ticker controls.",
+  "description": "Schwab Cancel: a fast and easy way to cancel working orders in a Schwab brokerage account.",
   "type": "module",
   "engines": {
     "node": ">=20"
