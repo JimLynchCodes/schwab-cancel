@@ -1,3 +1,4 @@
+import type { PositionBook } from "../shared/openClose";
 import { extractCancelTargets } from "../shared/orders";
 import type { AccountSummary, NormalizedOrder, SchwabOrder } from "../shared/types";
 import { apiUrl } from "./publicConfig";
@@ -14,6 +15,11 @@ export interface Snapshot {
   accounts: AccountSummary[];
   books: Array<{ account: AccountSummary; orders: SchwabOrder[] }>;
   quotes: Record<string, number>;
+  /**
+   * Positions per account hash. Null for an account means they did not load,
+   * so plain BUY/SELL legs stay unclassified. Missing entirely is the same.
+   */
+  positions?: Record<string, PositionBook | null>;
   warnings: string[];
   fetchedAt: string;
 }
@@ -31,6 +37,7 @@ export function normalizeSnapshot(snapshot: Snapshot): NormalizedOrder[] {
       book.orders,
       { accountHash: book.account.hashValue, accountLabel: book.account.label },
       snapshot.quotes,
+      snapshot.positions?.[book.account.hashValue] ?? null,
     ),
   );
 }

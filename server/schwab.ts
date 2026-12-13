@@ -1,4 +1,5 @@
 import { labelAccounts, type AccountNumberRow } from "../shared/accounts";
+import { positionsFromSchwabAccount, type PositionBook } from "../shared/openClose";
 import { symbolsNeedingQuotes } from "../shared/orders";
 import { marksFromSchwabQuoteResponse } from "../shared/quotes";
 import { RequestPacer } from "../shared/rateLimit";
@@ -40,6 +41,8 @@ export interface Snapshot {
   accounts: AccountSummary[];
   books: OrderBook[];
   quotes: QuoteMap;
+  /** Null for an account whose positions request failed. An empty book means Schwab returned none. */
+  positions: Record<string, PositionBook | null>;
   warnings: string[];
   fetchedAt: string;
 }
@@ -112,6 +115,7 @@ export class SchwabClient {
     }
     const warnings: string[] = [];
     const books: OrderBook[] = [];
+    const positions: Record<string, PositionBook | null> = {};
     for (const account of selected) {
       const { orders, truncated } = await this.listOrders(account.hashValue);
       if (truncated) {
@@ -120,6 +124,14 @@ export class SchwabClient {
         );
       }
       books.push({ account, orders: orders.map(stripAccountNumber) });
+      try {
+        const loaded = await this.listPositions(account.hashValue);
+        positions[account.hashValue] = loaded;
+        if (loaded == null) warnings.push(positionWarning(account.label));
+      } catch (error) {
+        positions[account.hashValue] = null;
+        warnings.push(positionWarning(account.label, error));
+      }
     }
     const symbols = symbolsNeedingQuotes(books.flatMap((book) => book.orders));
     let quotes: QuoteMap = {};
@@ -140,6 +152,7 @@ export class SchwabClient {
       accounts,
       books,
       quotes,
+      positions,
       warnings,
       fetchedAt: new Date().toISOString(),
     };
@@ -208,6 +221,13 @@ export class SchwabClient {
     const labeled = labelAccounts(rows);
     this.accountCache = { at: Date.now(), rows: labeled };
     return labeled;
+  }
+
+  private async listPositions(accountHash: string): Promise<PositionBook | null> {
+    const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}?fields=positions`;
+    const response = await this.request(url, { method: "GET" }, "read");
+    if (!response.ok) return null;
+    return positionsFromSchwabAccount(await response.json());
   }
 
   private async listOrders(accountHash: string): Promise<{ orders: SchwabOrder[]; truncated: boolean }> {
@@ -407,6 +427,11 @@ export class SchwabClient {
       minIntervalMs: this.config.minIntervalMs,
     });
   }
+}
+
+function positionWarning(label: string, error?: unknown): string {
+  const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+  return `${label} positions could not be loaded${detail}. Buy and sell orders without an opening or closing effect are left unclassified.`;
 }
 
 function stripAccountNumber(order: SchwabOrder): SchwabOrder {

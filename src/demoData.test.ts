@@ -33,10 +33,12 @@ describe("demo book", () => {
     expect(ids("SELL")).toEqual([
       1002, 1003, 1006, 1007, 1009, 1011, 1012, 1020, 1050, 1060, 1075, 1076, 1080, 2002, 2003,
     ]);
-    expect(ids("BUY_TO_OPEN")).toEqual([1005, 1009, 1050]);
-    expect(ids("BUY_TO_CLOSE")).toEqual([1008]);
-    expect(ids("SELL_TO_OPEN")).toEqual([1007, 1009, 1050, 1060]);
-    expect(ids("SELL_TO_CLOSE")).toEqual([1006, 2002]);
+    expect(ids("BUY_TO_OPEN")).toEqual([
+      1001, 1005, 1009, 1010, 1020, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074, 1077,
+    ]);
+    expect(ids("BUY_TO_CLOSE")).toEqual([1004, 1008]);
+    expect(ids("SELL_TO_OPEN")).toEqual([1003, 1007, 1009, 1020, 1050, 1060, 1075, 1076, 1080, 2003]);
+    expect(ids("SELL_TO_CLOSE")).toEqual([1002, 1006, 1011, 1012, 2002]);
   });
 
   it("prices limits, spreads, OCO, triggers, quotes, and unknown markets", () => {
@@ -56,6 +58,13 @@ describe("demo book", () => {
     expect(byId.get(1050)?.value.amount).toBe(540);
     expect(byId.get(1060)?.value.source).toBe("quote");
     expect(byId.get(2004)?.instructions).toEqual(["EXCHANGE"]);
+    expect(byId.get(1001)?.legs[0]?.openClose).toBe("BUY_TO_OPEN");
+    expect(byId.get(1002)?.legs[0]?.openClose).toBe("SELL_TO_CLOSE");
+    expect(byId.get(1003)?.legs[0]?.openClose).toBe("SELL_TO_OPEN");
+    expect(byId.get(1004)?.legs[0]?.openClose).toBe("BUY_TO_CLOSE");
+    expect(byId.get(1011)?.legs[0]?.openClose).toBe("SELL_TO_CLOSE");
+    expect(byId.get(2001)?.legs[0]?.openClose).toBe("UNKNOWN");
+    expect(byId.get(2004)?.legs[0]?.openClose).toBeNull();
     const sorted = [...orders].sort(compareOrders);
     expect(sorted[0]?.orderId).toBe(1001);
     expect(sorted[sorted.length - 1]?.orderId).toBe(1011);

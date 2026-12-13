@@ -659,21 +659,75 @@ describe("bulk selection", () => {
       2, 3, 7, 8, 10, 11, 14, 17,
     ]);
     expect(ids(selectForBulk(rows, "BUY_TO_OPEN", EMPTY_FILTERS)).sort((a, b) => a - b)).toEqual([5, 10]);
-    expect(ids(selectForBulk(rows, "BUY_TO_CLOSE", EMPTY_FILTERS))).toEqual([6]);
-    expect(ids(selectForBulk(rows, "SELL_TO_OPEN", EMPTY_FILTERS)).sort((a, b) => a - b)).toEqual([7, 10]);
+    expect(ids(selectForBulk(rows, "BUY_TO_CLOSE", EMPTY_FILTERS)).sort((a, b) => a - b)).toEqual([4, 6]);
+    expect(ids(selectForBulk(rows, "SELL_TO_OPEN", EMPTY_FILTERS)).sort((a, b) => a - b)).toEqual([3, 7, 10, 17]);
     expect(ids(selectForBulk(rows, "SELL_TO_CLOSE", EMPTY_FILTERS))).toEqual([8]);
   });
 
-  it("keeps EXCHANGE on All only, and keeps buy-to-cover off the sell and open/close buttons", () => {
+  it("keeps EXCHANGE on All only, and classifies buy-to-cover as buy to close", () => {
     const rows = book();
     const exchange = rows.find((row) => row.orderId === 9)!;
     expect(orderMatchesAction(exchange, "ALL")).toBe(true);
     expect(orderMatchesAction(exchange, "BUY")).toBe(false);
     expect(orderMatchesAction(exchange, "SELL")).toBe(false);
+    expect(exchange.legs[0]?.openClose).toBeNull();
     const cover = rows.find((row) => row.orderId === 4)!;
     expect(orderMatchesAction(cover, "BUY")).toBe(true);
     expect(orderMatchesAction(cover, "SELL")).toBe(false);
-    expect(orderMatchesAction(cover, "BUY_TO_CLOSE")).toBe(false);
+    expect(orderMatchesAction(cover, "BUY_TO_CLOSE")).toBe(true);
+    expect(orderMatchesAction(cover, "BUY_TO_OPEN")).toBe(false);
+    const plainBuy = rows.find((row) => row.orderId === 1)!;
+    expect(plainBuy.legs[0]?.openClose).toBe("UNKNOWN");
+    expect(orderMatchesAction(plainBuy, "BUY")).toBe(true);
+    expect(orderMatchesAction(plainBuy, "BUY_TO_OPEN")).toBe(false);
+  });
+
+  it("classifies equity buys and sells from position effect and from a loaded position book", () => {
+    const positions = {
+      AAPL: { longQuantity: 0, shortQuantity: 25 },
+      MSFT: { longQuantity: 40, shortQuantity: 0 },
+    };
+    const rows = extractCancelTargets(
+      [
+        order({
+          orderId: 1,
+          orderLegCollection: [{ ...leg("BUY", 10, "NVDA"), positionEffect: "OPENING" }],
+        }),
+        order({
+          orderId: 2,
+          orderLegCollection: [{ ...leg("SELL", 10, "NVDA"), positionEffect: "CLOSING" }],
+        }),
+        order({
+          orderId: 3,
+          orderLegCollection: [{ ...leg("BUY", 10, "AAPL"), positionEffect: "AUTOMATIC" }],
+        }),
+        order({ orderId: 4, orderLegCollection: [leg("SELL", 10, "MSFT")] }),
+        order({ orderId: 5, orderLegCollection: [leg("BUY", 10, "QQQ")] }),
+        order({
+          orderId: 6,
+          orderLegCollection: [
+            { ...leg("BUY", 100, "AAPL"), positionEffect: "OPENING" },
+            leg("SELL_TO_OPEN", 1, "AAPL  260116C00240000", "OPTION", { underlyingSymbol: "AAPL" }),
+          ],
+        }),
+      ],
+      account,
+      {},
+      positions,
+    );
+    expect(rows.find((row) => row.orderId === 1)?.legs[0]?.openClose).toBe("BUY_TO_OPEN");
+    expect(rows.find((row) => row.orderId === 2)?.legs[0]?.openClose).toBe("SELL_TO_CLOSE");
+    expect(rows.find((row) => row.orderId === 3)?.legs[0]?.openClose).toBe("BUY_TO_CLOSE");
+    expect(rows.find((row) => row.orderId === 4)?.legs[0]?.openClose).toBe("SELL_TO_CLOSE");
+    expect(rows.find((row) => row.orderId === 5)?.legs[0]?.openClose).toBe("BUY_TO_OPEN");
+    expect(ids(selectForBulk(rows, "BUY_TO_OPEN", EMPTY_FILTERS)).sort((a, b) => a - b)).toEqual([1, 5, 6]);
+    expect(ids(selectForBulk(rows, "BUY_TO_CLOSE", EMPTY_FILTERS))).toEqual([3]);
+    expect(ids(selectForBulk(rows, "SELL_TO_CLOSE", EMPTY_FILTERS)).sort((a, b) => a - b)).toEqual([2, 4]);
+    expect(ids(selectForBulk(rows, "SELL_TO_OPEN", EMPTY_FILTERS))).toEqual([6]);
+    const openFilter = selectForBulk(rows, "ALL", { ...EMPTY_FILTERS, instructions: ["BUY_TO_OPEN"] });
+    expect(ids(openFilter).sort((a, b) => a - b)).toEqual([1, 5, 6]);
+    const rawBuy = selectForBulk(rows, "ALL", { ...EMPTY_FILTERS, instructions: ["BUY"] });
+    expect(ids(rawBuy).sort((a, b) => a - b)).toEqual([1, 3, 5, 6]);
   });
 
   it("limits per-ticker buttons to that underlying and dedupes a global action", () => {

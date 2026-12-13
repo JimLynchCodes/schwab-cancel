@@ -54,7 +54,7 @@ export function FilterBar(props: FilterBarProps) {
       <p className="hint">
         {props.instructions.length === 0
           ? "No instruction selected, so every instruction is included."
-          : "An order is included when any of its legs is one of the selected instructions."}
+          : "An order is included when any leg matches a selected instruction. Buy-to-open, buy-to-close, sell-to-open, and sell-to-close also match a leg classified that way."}
       </p>
       <div className="bounds">
         <label>

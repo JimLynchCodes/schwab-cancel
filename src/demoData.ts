@@ -1,3 +1,4 @@
+import type { PositionBook } from "../shared/openClose";
 import { extractCancelTargets, removeOrdersById } from "../shared/orders";
 import type { AccountSummary, NormalizedOrder, SchwabOrder, SchwabOrderLeg } from "../shared/types";
 
@@ -30,6 +31,7 @@ function equity(args: {
   duration?: string;
   entered?: string;
   strategy?: string;
+  effect?: string;
   children?: SchwabOrder[];
 }): SchwabOrder {
   return {
@@ -46,16 +48,23 @@ function equity(args: {
     price: args.price,
     stopPrice: args.stop,
     enteredTime: args.entered ?? "2026-12-12T14:05:00.000Z",
-    orderLegCollection: [stockLeg(args.instruction, args.quantity, args.symbol)],
+    orderLegCollection: [stockLeg(args.instruction, args.quantity, args.symbol, "EQUITY", args.effect)],
     childOrderStrategies: args.children ?? [],
   };
 }
 
-function stockLeg(instruction: string, quantity: number, symbol: string, assetType = "EQUITY"): SchwabOrderLeg {
+function stockLeg(
+  instruction: string,
+  quantity: number,
+  symbol: string,
+  assetType = "EQUITY",
+  positionEffect?: string,
+): SchwabOrderLeg {
   return {
     instruction,
     quantity,
     orderLegType: assetType,
+    ...(positionEffect ? { positionEffect } : {}),
     instrument: { assetType, symbol },
   };
 }
@@ -85,6 +94,7 @@ const brokerageOrders: SchwabOrder[] = [
     id: 1001,
     symbol: "AAPL",
     instruction: "BUY",
+    effect: "OPENING",
     quantity: 200,
     price: 190.5,
     entered: "2026-12-12T13:41:00.000Z",
@@ -93,6 +103,7 @@ const brokerageOrders: SchwabOrder[] = [
     id: 1002,
     symbol: "AAPL",
     instruction: "SELL",
+    effect: "CLOSING",
     quantity: 100,
     remaining: 80,
     filled: 20,
@@ -194,6 +205,7 @@ const brokerageOrders: SchwabOrder[] = [
     id: 1010,
     symbol: "QQQ",
     instruction: "BUY",
+    effect: "AUTOMATIC",
     quantity: 40,
     type: "MARKET",
     price: undefined,
@@ -409,6 +421,20 @@ const iraOrders: SchwabOrder[] = [
   },
 ];
 
+/**
+ * Brokerage positions are loaded, so a plain BUY/SELL can be classified.
+ * The IRA book is null on purpose: its plain BUY stays unknown open/close.
+ */
+export const demoPositions: Record<string, PositionBook | null> = {
+  "demo-brokerage": {
+    AAPL: { longQuantity: 300, shortQuantity: 0 },
+    NVDA: { longQuantity: 0, shortQuantity: 40 },
+    MSFT: { longQuantity: 50, shortQuantity: 0 },
+    META: { longQuantity: 12, shortQuantity: 0 },
+  },
+  "demo-ira": null,
+};
+
 export function demoWorkingOrders(removedIds: ReadonlySet<number> = new Set()): NormalizedOrder[] {
   const books = [
     { account: brokerage, orders: removeOrdersById(brokerageOrders, removedIds) },
@@ -419,6 +445,7 @@ export function demoWorkingOrders(removedIds: ReadonlySet<number> = new Set()): 
       book.orders,
       { accountHash: book.account.hashValue, accountLabel: book.account.label },
       demoQuotes,
+      demoPositions[book.account.hashValue] ?? null,
     ),
   );
 }
