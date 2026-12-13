@@ -1,4 +1,4 @@
-# Order Kill Switch
+# Schwab Cancel
 
 Cancel working [Charles Schwab](https://developer.schwab.com) orders without opening each ticket. Global **Super God** buttons act on every ticker. Each underlying that still has a working order gets the same buttons, plus an expandable order list with a cancel button on each row.
 
@@ -35,6 +35,8 @@ Both switches sit in the top bar and are stored in `localStorage`.
 | Results | Full summary | After the cancel, a modal lists every order as cancelled, failed, or uncertain. | A corner toast summarizes the run, for example `7 cancelled, 1 failed`. Failures stay listed until dismissed, with show/hide for the failed orders. The same toast is used for one order and for a bulk run. Successful toasts dismiss themselves after a few seconds. |
 
 The two settings are independent. Confirm can be off while results stay on the full summary, and the other way around.
+
+The header shows **Total orders cancelled**. Demo cancels and Schwab cancels are stored separately (`killswitch-cancelled-demo` and `killswitch-cancelled-live` in the browser), so practicing in demo mode does not increase the Schwab total. Only cancels the app recorded as successful are counted. Failed and uncertain cancels are not. The smaller number next to it is this visit only and resets when you reload. **Reset** clears the saved total for the mode you are in, after you confirm, and leaves the session number alone.
 
 ## Safety
 
@@ -101,7 +103,7 @@ You should see two processes start: an API and a web page. Open this address in 
 
 http://127.0.0.1:5173
 
-Use `127.0.0.1`, not `localhost`. You should see **Order Kill Switch** and a line that says the orders are fake. Click around. Nothing is sent to Schwab.
+Use `127.0.0.1`, not `localhost`. You should see **Schwab Cancel** and a line that says the orders are fake. Click around. Nothing is sent to Schwab.
 
 Stop the app with Ctrl+C when you are done looking.
 

@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { cancelLiveOrder, fetchAuthStatus, fetchSnapshot, logoutLive, normalizeSnapshot, type AuthStatus, type Snapshot } from "./api";
 import { demoAccounts, demoWorkingOrders } from "./demoData";
 import { formatMoney, orderKey } from "./format";
+import {
+  CANCEL_COUNT_KEYS,
+  addCancelCount,
+  countConfirmedCancels,
+  readCancelCount,
+  type CancelCountMode,
+} from "../shared/cancelCount";
 import { applyFilters, groupByUnderlying, selectForBulk, sumKnownValue } from "../shared/orders";
 import {
   CONFIRM_STORAGE_KEY,
@@ -61,6 +68,8 @@ export function App() {
   const [dialogProgress, setDialogProgress] = useState<{ done: number; total: number } | null>(null);
   const [dialogResults, setDialogResults] = useState<CancelResultRow[] | null>(null);
   const [corner, setCorner] = useState<CornerState | null>(null);
+  const [savedCancels, setSavedCancels] = useState<Record<CancelCountMode, number>>(() => readSavedCancels());
+  const [sessionCancels, setSessionCancels] = useState<Record<CancelCountMode, number>>({ demo: 0, live: 0 });
 
   const refreshLive = useCallback(async (signal?: AbortSignal) => {
     const status = await fetchAuthStatus(signal);
@@ -135,6 +144,15 @@ export function App() {
   }, [prefs]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(CANCEL_COUNT_KEYS.demo, String(savedCancels.demo));
+      localStorage.setItem(CANCEL_COUNT_KEYS.live, String(savedCancels.live));
+    } catch {
+      // The numbers on screen still update if storage is blocked.
+    }
+  }, [savedCancels]);
+
+  useEffect(() => {
     if (!corner || corner.running || corner.failures.length > 0) return;
     const timer = window.setTimeout(() => setCorner(null), 6000);
     return () => window.clearTimeout(timer);
@@ -197,6 +215,7 @@ export function App() {
 
   async function runCancels(orders: NormalizedOrder[], scopeLabel: string, action: BulkAction) {
     const surface = prefs.results;
+    const tallyMode: CancelCountMode = mode === "demo" ? "demo" : "live";
     setBusy(true);
     setCorner(null);
     if (surface === "toast") {
@@ -253,6 +272,17 @@ export function App() {
       setLoadError(error instanceof Error ? error.message : "Cancel run stopped early");
     } finally {
       const counts = summarizeResults(collected);
+      const confirmed = countConfirmedCancels(collected);
+      if (confirmed > 0) {
+        setSavedCancels((current) => ({
+          ...current,
+          [tallyMode]: addCancelCount(current[tallyMode], confirmed),
+        }));
+        setSessionCancels((current) => ({
+          ...current,
+          [tallyMode]: addCancelCount(current[tallyMode], confirmed),
+        }));
+      }
       const failures = collected.filter((row) => !row.ok);
       if (surface === "toast") {
         setDialog(null);
@@ -297,12 +327,34 @@ export function App() {
       <header className="top">
         <div className="brand">
           <span className="mark" aria-hidden="true">
-            KS
+            SC
           </span>
-          <div>
-            <h1>Order Kill Switch</h1>
-            <p>Cancel working Schwab orders by side, strategy, and ticker.</p>
+          <div className="brand-copy">
+            <h1>Schwab Cancel</h1>
+            <p className="tagline">—FINALLY— a fast and easy way to cancel your working orders in your Schwab brokerage account.</p>
+            <p className="disclaimer">(open source software, not affiliated with Schwab, use at your own risk)</p>
           </div>
+        </div>
+        <div className="cancel-tally" aria-live="polite">
+          <span className="pref-label">Total orders cancelled</span>
+          <strong>{savedCancels[mode === "demo" ? "demo" : "live"].toLocaleString("en-US")}</strong>
+          <span className="tally-note">
+            {mode === "demo" ? "demo book" : "Schwab"}
+            {" · "}
+            {sessionCancels[mode === "demo" ? "demo" : "live"].toLocaleString("en-US")} this session
+          </span>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              const which = mode === "demo" ? "demo" : "live";
+              const label = which === "demo" ? "demo" : "Schwab";
+              if (!window.confirm(`Reset the saved ${label} cancel count to zero? This session's count stays.`)) return;
+              setSavedCancels((current) => ({ ...current, [which]: 0 }));
+            }}
+          >
+            Reset
+          </button>
         </div>
         <div className="top-controls">
           <div className="mode" role="group" aria-label="Data source">
@@ -658,6 +710,17 @@ function parseMoney(raw: string): { value: number | null; invalid: boolean } {
   const value = Number(trimmed);
   if (!Number.isFinite(value) || value < 0) return { value: null, invalid: true };
   return { value, invalid: false };
+}
+
+function readSavedCancels(): Record<CancelCountMode, number> {
+  try {
+    return {
+      demo: readCancelCount(localStorage.getItem(CANCEL_COUNT_KEYS.demo)),
+      live: readCancelCount(localStorage.getItem(CANCEL_COUNT_KEYS.live)),
+    };
+  } catch {
+    return { demo: 0, live: 0 };
+  }
 }
 
 function browserStorage(): { getItem(key: string): string | null } {
