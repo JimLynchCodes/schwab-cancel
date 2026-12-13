@@ -15,6 +15,7 @@ import {
   type UiPreferences,
 } from "../shared/preferences";
 import { EMPTY_FILTERS, type BulkAction, type NormalizedOrder, type OrderFilters } from "../shared/types";
+import { apiUrl, defaultAppMode } from "./publicConfig";
 import { ActionButtons } from "./ui/ActionButtons";
 import { ConfirmDialog, type CancelResultRow } from "./ui/ConfirmDialog";
 import { CornerToast } from "./ui/CornerToast";
@@ -360,7 +361,7 @@ export function App() {
               </button>
             </>
           ) : (
-            <a className="connect" href="/api/auth/login">
+            <a className="connect" href={apiUrl("/api/auth/login")}>
               Connect Schwab
             </a>
           )}
@@ -518,10 +519,16 @@ export function App() {
             The server holds the app secret and the OAuth tokens. This page never sees them. Use demo mode to try the
             buttons first.
           </p>
-          <a className="connect" href="/api/auth/login">
+          <a className="connect" href={apiUrl("/api/auth/login")}>
             Connect Schwab
           </a>
-          {!auth?.configured ? <p className="hint">SCHWAB_CLIENT_ID and SCHWAB_CLIENT_SECRET are not set.</p> : null}
+          {auth && !auth.configured ? (
+            <p className="hint">
+              {auth.missing && auth.missing.length > 0
+                ? `Live login needs ${auth.missing.join(", ")}.`
+                : "Schwab app credentials are not configured on the server."}
+            </p>
+          ) : null}
         </section>
       ) : null}
 
@@ -621,10 +628,12 @@ function browserStorage(): { getItem(key: string): string | null } {
 
 function readMode(): Mode {
   try {
-    return localStorage.getItem("killswitch-mode") === "live" ? "live" : "demo";
+    const saved = localStorage.getItem("killswitch-mode");
+    if (saved === "live" || saved === "demo") return saved;
   } catch {
-    return "demo";
+    // Storage can be blocked. Fall through to the env default.
   }
+  return defaultAppMode();
 }
 
 function delay(ms: number): Promise<void> {

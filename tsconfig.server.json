@@ -13,6 +13,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["node"]
   },
-  "include": ["server", "shared"],
-  "exclude": ["**/*.test.ts"]
+  "include": ["server", "shared"]
 }

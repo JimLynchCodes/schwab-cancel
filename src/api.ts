@@ -1,8 +1,10 @@
 import { extractCancelTargets } from "../shared/orders";
 import type { AccountSummary, NormalizedOrder, SchwabOrder } from "../shared/types";
+import { apiUrl } from "./publicConfig";
 
 export interface AuthStatus {
   configured: boolean;
+  missing?: string[];
   authenticated: boolean;
   accessExpiresAt: number | null;
   refreshExpiresAt: number | null;
@@ -34,13 +36,13 @@ export function normalizeSnapshot(snapshot: Snapshot): NormalizedOrder[] {
 }
 
 export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
-  const response = await fetch("/api/auth/status", { signal });
+  const response = await fetch(apiUrl("/api/auth/status"), { signal });
   if (!response.ok) throw new Error("Could not read sign-in status");
   return (await response.json()) as AuthStatus;
 }
 
 export async function fetchSnapshot(signal?: AbortSignal): Promise<Snapshot> {
-  const response = await fetch("/api/snapshot", { signal });
+  const response = await fetch(apiUrl("/api/snapshot"), { signal });
   const body = (await response.json().catch(() => ({}))) as { error?: string };
   if (!response.ok) throw new Error(body.error || `Could not load orders (${response.status})`);
   return body as Snapshot;
@@ -48,7 +50,7 @@ export async function fetchSnapshot(signal?: AbortSignal): Promise<Snapshot> {
 
 export async function cancelLiveOrder(accountHash: string, orderId: number): Promise<CancelOutcome> {
   const response = await fetch(
-    `/api/accounts/${encodeURIComponent(accountHash)}/orders/${orderId}`,
+    apiUrl(`/api/accounts/${encodeURIComponent(accountHash)}/orders/${orderId}`),
     { method: "DELETE" },
   );
   const body = (await response.json().catch(() => null)) as CancelOutcome | { error?: string } | null;
@@ -58,6 +60,6 @@ export async function cancelLiveOrder(accountHash: string, orderId: number): Pro
 }
 
 export async function logoutLive(): Promise<void> {
-  const response = await fetch("/api/auth/logout", { method: "POST" });
+  const response = await fetch(apiUrl("/api/auth/logout"), { method: "POST" });
   if (!response.ok) throw new Error("Could not sign out");
 }

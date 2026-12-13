@@ -6,11 +6,6 @@ import type { AccountSummary, QuoteMap, SchwabOrder } from "../shared/types";
 import type { AppConfig } from "./env";
 import { TokenStore, refreshExpiresAt, type StoredTokens } from "./tokens";
 
-const AUTHORIZE_URL = "https://api.schwabapi.com/v1/oauth/authorize";
-const TOKEN_URL = "https://api.schwabapi.com/v1/oauth/token";
-const TRADER_BASE = "https://api.schwabapi.com/trader/v1";
-const MARKET_BASE = "https://api.schwabapi.com/marketdata/v1";
-
 /** Stay inside the OpenAPI "within 60 days" window for fromEnteredTime. */
 const ORDER_LOOKBACK_MS = 59 * 24 * 60 * 60 * 1000;
 const ORDER_PAGE_SIZE = 3000;
@@ -70,13 +65,15 @@ export class SchwabClient {
 
   authStatus(): {
     configured: boolean;
+    missing: string[];
     authenticated: boolean;
     accessExpiresAt: number | null;
     refreshExpiresAt: number | null;
   } {
     const tokens = this.store.load();
     return {
-      configured: this.config.clientId.length > 0 && this.config.clientSecret.length > 0,
+      configured: this.config.missingLive.length === 0,
+      missing: this.config.missingLive,
       authenticated: tokens != null,
       accessExpiresAt: tokens?.accessExpiresAt ?? null,
       refreshExpiresAt: tokens ? refreshExpiresAt(tokens) : null,
@@ -84,7 +81,7 @@ export class SchwabClient {
   }
 
   authorizationUrl(state: string): string {
-    const url = new URL(AUTHORIZE_URL);
+    const url = new URL(`${this.config.authBaseUrl}/authorize`);
     url.searchParams.set("client_id", this.config.clientId);
     url.searchParams.set("redirect_uri", this.config.callbackUrl);
     // Schwab's sample URL omits response_type. Authorization-code OAuth requires it,
@@ -157,7 +154,7 @@ export class SchwabClient {
     if (!accounts.some((account) => account.hashValue === accountHash)) {
       throw new SchwabRequestError("Unknown account", 404);
     }
-    const url = `${TRADER_BASE}/accounts/${encodeURIComponent(accountHash)}/orders/${orderId}`;
+    const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}/orders/${orderId}`;
     let response: Response;
     try {
       response = await this.request(url, { method: "DELETE" }, "order", accountHash);
@@ -194,7 +191,7 @@ export class SchwabClient {
 
   private async listAccounts(): Promise<AccountSummary[]> {
     if (this.accountCache && Date.now() - this.accountCache.at < 30_000) return this.accountCache.rows;
-    const response = await this.request(`${TRADER_BASE}/accounts/accountNumbers`, { method: "GET" }, "read");
+    const response = await this.request(`${this.config.traderBaseUrl}/accounts/accountNumbers`, { method: "GET" }, "read");
     if (!response.ok) {
       throw new SchwabRequestError(await this.readErrorMessage(response), response.status);
     }
@@ -221,7 +218,7 @@ export class SchwabClient {
       toEnteredTime: new Date().toISOString(),
       maxResults: String(ORDER_PAGE_SIZE),
     });
-    const url = `${TRADER_BASE}/accounts/${encodeURIComponent(accountHash)}/orders?${params.toString()}`;
+    const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}/orders?${params.toString()}`;
     const response = await this.request(url, { method: "GET" }, "read");
     if (!response.ok) {
       throw new SchwabRequestError(await this.readErrorMessage(response), response.status);
@@ -237,7 +234,7 @@ export class SchwabClient {
       const batch = symbols.slice(index, index + QUOTE_BATCH);
       const symbolsQuery = batch.map((symbol) => encodeURIComponent(symbol)).join(",");
       const response = await this.request(
-        `${MARKET_BASE}/quotes?symbols=${symbolsQuery}&fields=quote&indicative=false`,
+        `${this.config.marketDataBaseUrl}/quotes?symbols=${symbolsQuery}&fields=quote&indicative=false`,
         { method: "GET" },
         "read",
       );
@@ -324,7 +321,7 @@ export class SchwabClient {
   private async tokenRequest(fields: Record<string, string>): Promise<TokenResponse> {
     const body = new URLSearchParams(fields);
     const response = await this.readPacer.schedule(() =>
-      fetch(TOKEN_URL, {
+      fetch(`${this.config.authBaseUrl}/token`, {
         method: "POST",
         headers: {
           Authorization: `Basic ${Buffer.from(`${this.config.clientId}:${this.config.clientSecret}`).toString("base64")}`,
