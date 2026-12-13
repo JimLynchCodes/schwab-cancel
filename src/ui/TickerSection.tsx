@@ -1,3 +1,4 @@
+import { openCloseBadge } from "../../shared/openClose";
 import { applyFilters } from "../../shared/orders";
 import type { BulkAction, NormalizedOrder, OrderFilters, TickerGroup } from "../../shared/types";
 import { formatMoney, formatOrderPrice, formatQuantity, formatValueCaption, formatWhen, orderKey } from "../format";
@@ -93,6 +94,11 @@ export function TickerSection({
                           ) : null}
                           {order.orderType ? <span className="badge quiet">{order.orderType}</span> : null}
                           {order.duration ? <span className="badge quiet">{order.duration}</span> : null}
+                          {openCloseBadges(order).map((badge) => (
+                            <span key={badge.label} className={badge.warn ? "badge warn" : "badge quiet"}>
+                              {badge.label}
+                            </span>
+                          ))}
                           {excluded ? <span className="badge warn">Excluded from bulk</span> : null}
                         </div>
                         {order.children.length > 0 ? (
@@ -139,6 +145,20 @@ export function TickerSection({
       ) : null}
     </article>
   );
+}
+
+function openCloseBadges(order: NormalizedOrder): Array<{ label: string; warn: boolean }> {
+  const badges: Array<{ label: string; warn: boolean }> = [];
+  const seen = new Set<string>();
+  for (const leg of order.legs) {
+    if (!leg.openClose) continue;
+    if (leg.openClose !== "UNKNOWN" && leg.instruction === leg.openClose) continue;
+    const label = openCloseBadge(leg.openClose);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    badges.push({ label, warn: leg.openClose === "UNKNOWN" });
+  }
+  return badges;
 }
 
 function statusClass(status: string): string {

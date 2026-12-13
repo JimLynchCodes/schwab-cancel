@@ -1,3 +1,4 @@
+import { classifyLegOpenClose, type PositionBook } from "./openClose";
 import { quoteForSymbol } from "./quotes";
 import type {
   AccountContext,
@@ -182,6 +183,7 @@ export function extractCancelTargets(
   rawOrders: SchwabOrder[],
   account: AccountContext,
   quotes: QuoteMap = {},
+  positions: PositionBook | null = null,
 ): NormalizedOrder[] {
   // Descendants of a cancelable parent are cancelled with that parent.
   // Mark them before emitting so a child that also appears at the top level
@@ -197,7 +199,7 @@ export function extractCancelTargets(
     if (id != null && (coveredByParent.has(id) || seen.has(id))) return;
     if (id != null) seen.add(id);
     if (isCancelableOrder(order) && id != null) {
-      targets.push(toNormalized(order, account, quotes));
+      targets.push(toNormalized(order, account, quotes, positions));
       return;
     }
     for (const child of order.childOrderStrategies ?? []) consider(child);
@@ -238,10 +240,12 @@ export function removeOrdersById(orders: SchwabOrder[], ids: ReadonlySet<number>
 
 export function orderMatchesAction(order: NormalizedOrder, action: BulkAction): boolean {
   if (action === "ALL") return true;
-  const instructions = order.instructions.map((instruction) => instruction.toUpperCase());
-  if (action === "BUY") return instructions.some((instruction) => BUY_INSTRUCTIONS.has(instruction));
-  if (action === "SELL") return instructions.some((instruction) => SELL_INSTRUCTIONS.has(instruction));
-  return instructions.some((instruction) => instruction === action);
+  if (action === "BUY" || action === "SELL") {
+    const instructions = order.instructions.map((instruction) => instruction.toUpperCase());
+    const set = action === "BUY" ? BUY_INSTRUCTIONS : SELL_INSTRUCTIONS;
+    return instructions.some((instruction) => set.has(instruction));
+  }
+  return order.legs.some((leg) => leg.openClose === action);
 }
 
 /**
@@ -259,8 +263,14 @@ export function matchNote(order: NormalizedOrder, action: BulkAction): string | 
     if (order.isMultiLeg) return "Multi-leg order. The whole order is cancelled, not one leg.";
     return null;
   }
-  const matched = order.instructions.filter((instruction) => instructionMatches(instruction, action));
-  const others = order.instructions.filter((instruction) => !matched.includes(instruction));
+  const matchedLegs = legsForAction(order, action);
+  const matched = unique(matchedLegs.map((leg) => leg.instruction).filter((instruction) => instruction !== "UNKNOWN"));
+  const others = unique(
+    order.legs
+      .filter((leg) => !matchedLegs.includes(leg))
+      .map((leg) => leg.instruction)
+      .filter((instruction) => instruction !== "UNKNOWN" && !matched.includes(instruction)),
+  );
   if (!whole && others.length === 0) return null;
   const matchedText = matched.join(", ") || action;
   const extra = others.length > 0 ? `, which also includes ${others.join(", ")}` : "";
@@ -281,7 +291,7 @@ export function matchesFilters(order: NormalizedOrder, filters: OrderFilters): b
   }
   if (filters.instructions.length > 0) {
     const wanted = new Set(filters.instructions.map((instruction) => instruction.toUpperCase()));
-    const hit = order.instructions.some((instruction) => wanted.has(instruction.toUpperCase()));
+    const hit = order.legs.some((leg) => legMatchesInstruction(leg, wanted));
     if (!hit) return false;
   }
   const bounded = filters.minValue != null || filters.maxValue != null;
@@ -376,10 +386,15 @@ export function sumKnownValue(orders: NormalizedOrder[]): { total: number; unkno
   return { total, unknown };
 }
 
-function toNormalized(order: SchwabOrder, account: AccountContext, quotes: QuoteMap): NormalizedOrder {
+function toNormalized(
+  order: SchwabOrder,
+  account: AccountContext,
+  quotes: QuoteMap,
+  positions: PositionBook | null,
+): NormalizedOrder {
   const orderId = asOrderId(order.orderId);
   if (orderId == null) throw new Error("toNormalized requires an order id");
-  const legs = collectLegs(order);
+  const legs = collectLegs(order, positions);
   const instructions = unique(
     legs.map((leg) => leg.instruction).filter((instruction) => instruction !== "UNKNOWN"),
   );
@@ -434,29 +449,31 @@ function labelFor(
   return null;
 }
 
-function collectLegs(order: SchwabOrder): NormalizedLeg[] {
-  const own = (order.orderLegCollection ?? []).map(normalizeLeg);
-  const nested = (order.childOrderStrategies ?? []).flatMap(collectLegs);
+function collectLegs(order: SchwabOrder, positions: PositionBook | null): NormalizedLeg[] {
+  const own = (order.orderLegCollection ?? []).map((leg) => normalizeLeg(leg, positions));
+  const nested = (order.childOrderStrategies ?? []).flatMap((child) => collectLegs(child, positions));
   return [...own, ...nested];
 }
 
-function normalizeLeg(leg: SchwabOrderLeg): NormalizedLeg {
+function normalizeLeg(leg: SchwabOrderLeg, positions: PositionBook | null): NormalizedLeg {
   const instruction = leg.instruction?.trim().toUpperCase() || "UNKNOWN";
   const quantity = asNumber(leg.quantity) ?? 0;
   const symbol = leg.instrument?.symbol?.trim() || "UNKNOWN";
   const assetType = (leg.instrument?.assetType ?? leg.orderLegType ?? "").toUpperCase();
+  const positionEffect = leg.positionEffect ? leg.positionEffect.toUpperCase() : null;
   return {
     instruction,
     quantity,
     symbol,
     assetType,
     underlying: underlyingFromInstrument(leg.instrument, leg.orderLegType),
-    positionEffect: leg.positionEffect ? leg.positionEffect.toUpperCase() : null,
+    positionEffect,
+    openClose: classifyLegOpenClose({ instruction, positionEffect, symbol }, positions),
   };
 }
 
 function summarizeChild(order: SchwabOrder): ChildSummary {
-  const legs = collectLegs(order);
+  const legs = collectLegs(order, null);
   const instructions = unique(
     legs.map((leg) => leg.instruction).filter((instruction) => instruction !== "UNKNOWN"),
   );
@@ -472,7 +489,7 @@ function summarizeChild(order: SchwabOrder): ChildSummary {
 }
 
 function describeOrder(order: SchwabOrder): string {
-  const own = (order.orderLegCollection ?? []).map(normalizeLeg);
+  const own = (order.orderLegCollection ?? []).map((leg) => normalizeLeg(leg, null));
   if (own.length > 0) return own.map(legText).join(" · ");
   const childTexts = (order.childOrderStrategies ?? []).map(describeOrder).filter(Boolean);
   return childTexts.join(" / ");
@@ -491,6 +508,19 @@ function collectOrderIds(orders: SchwabOrder[]): number[] {
   };
   for (const order of orders) walk(order);
   return uniqueNumbers(ids);
+}
+
+function legsForAction(order: NormalizedOrder, action: BulkAction): NormalizedLeg[] {
+  if (action === "ALL") return order.legs;
+  if (action === "BUY" || action === "SELL") {
+    return order.legs.filter((leg) => instructionMatches(leg.instruction, action));
+  }
+  return order.legs.filter((leg) => leg.openClose === action);
+}
+
+function legMatchesInstruction(leg: NormalizedLeg, wanted: ReadonlySet<string>): boolean {
+  if (wanted.has(leg.instruction.toUpperCase())) return true;
+  return leg.openClose != null && leg.openClose !== "UNKNOWN" && wanted.has(leg.openClose);
 }
 
 function instructionMatches(instruction: string, action: BulkAction): boolean {

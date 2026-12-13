@@ -83,6 +83,13 @@ export interface OrderValue {
   estimated: boolean;
 }
 
+/**
+ * Buy/sell to open or to close. UNKNOWN means the leg is a buy or sell
+ * whose open/close could not be decided. Null on the leg means it is not
+ * a buy or a sell.
+ */
+export type OpenClose = "BUY_TO_OPEN" | "BUY_TO_CLOSE" | "SELL_TO_OPEN" | "SELL_TO_CLOSE" | "UNKNOWN";
+
 export interface NormalizedLeg {
   instruction: string;
   quantity: number;
@@ -90,6 +97,7 @@ export interface NormalizedLeg {
   assetType: string;
   underlying: string;
   positionEffect: string | null;
+  openClose: OpenClose | null;
 }
 
 export interface ChildSummary {

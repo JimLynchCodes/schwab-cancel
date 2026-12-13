@@ -17,11 +17,11 @@ Super God (all tickers in the selected accounts) and each ticker expose the same
 | All | Any working order that passes the filters |
 | Buys | `BUY`, `BUY_TO_COVER`, `BUY_TO_OPEN`, `BUY_TO_CLOSE` |
 | Sells | `SELL`, `SELL_SHORT`, `SELL_SHORT_EXEMPT`, `SELL_TO_OPEN`, `SELL_TO_CLOSE` |
-| BTO / BTC / STO / STC | That exact instruction |
+| BTO / BTC / STO / STC | The leg's open/close classification. An option instruction counts as itself. Equity `BUY` or `SELL` with `positionEffect` `OPENING` or `CLOSING` uses that effect. `SELL_SHORT` and `SELL_SHORT_EXEMPT` are sell to open. `BUY_TO_COVER` is buy to close. A plain `BUY` or `SELL` with `AUTOMATIC`, `UNKNOWN`, or no effect uses current positions when they loaded. Buying a short quantity is buy to close; buying flat or long is buy to open; selling a long quantity is sell to close; selling flat or short is sell to open. If positions did not load, that leg is unknown and these four buttons skip it. |
 
 `EXCHANGE` is only included by All, and only when the instruction filter allows it.
 
-Filters are instruction chips (OR: an order matches if any leg is selected) plus optional min and max dollar value. With a bound set, unknown-value orders are excluded unless **Include unknown value** is checked. Hidden orders are not cancelled. **Show orders hidden by filters** lists them greyed out; their row cancel still works, the bulk buttons do not include them.
+Filters are instruction chips (OR: an order matches if any leg is selected). The four open/close chips use the same classification as those buttons. The other chips match the raw instruction. Optional min and max dollar value follow. With a bound set, unknown-value orders are excluded unless **Include unknown value** is checked. Hidden orders are not cancelled. **Show orders hidden by filters** lists them greyed out; their row cancel still works, the bulk buttons do not include them.
 
 Account scope is separate from those filters. **All accounts** or one account, chosen in the header.
 
@@ -51,6 +51,8 @@ Cancelling is not reversible.
 Field names follow Schwab's Trader API — Accounts and Trading schema (`orderLegCollection`, `childOrderStrategies`, `orderStrategyType`, `cancelable`, `status`, `optionMultiplier`, `underlyingSymbol`).
 
 **Working / cancelable.** Included: `WORKING`, `QUEUED`, `PENDING_ACTIVATION`, `ACCEPTED`, `NEW`, `PENDING_ACKNOWLEDGEMENT`, and the `AWAITING_*` statuses (`AWAITING_PARENT_ORDER`, `AWAITING_CONDITION`, `AWAITING_STOP_CONDITION`, `AWAITING_MANUAL_REVIEW`, `AWAITING_UR_OUT`, `AWAITING_RELEASE_TIME`). Excluded even if `cancelable` is true: `FILLED`, `CANCELED`, `REJECTED`, `EXPIRED`, `REPLACED`, `PENDING_CANCEL`, `PENDING_REPLACE`, `PENDING_RECALL`, `UNKNOWN`. `cancelable: false` also excludes a working status. If `cancelable` is omitted, the status list is used. The OpenAPI default for that field is false; live orders usually send the boolean, and dropping omitted-but-working orders would hide them.
+
+**Open and close.** Schwab equity legs use `BUY`, `SELL`, `SELL_SHORT`, and `BUY_TO_COVER`. Option legs use `BUY_TO_OPEN`, `BUY_TO_CLOSE`, `SELL_TO_OPEN`, and `SELL_TO_CLOSE`. Each leg also has `positionEffect` (`OPENING`, `CLOSING`, `AUTOMATIC`, `UNKNOWN`). The four open/close buttons classify a leg in that order: option instruction, then `OPENING` or `CLOSING` with `BUY` or `SELL`, then short-sale and buy-to-cover, then positions from `GET /accounts/{hash}?fields=positions` when that request succeeded. A missing symbol in a loaded book is flat. A failed or missing positions response does not guess. The order row shows **Unknown open/close** for a buy or sell that stayed unclassified.
 
 **Multi-leg.** More than one leg, or a `complexOrderStrategyType` other than `NONE`, is labeled multi-leg. A side or instruction button matches if **any** leg matches. The DELETE is for the whole order.
 
