@@ -5,16 +5,33 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { credentialsConfigured, loadConfig } from "./env";
+import { credentialsConfigured, describeMissingLiveSettings, loadConfig } from "./env";
 import { SchwabClient, SchwabRequestError } from "./schwab";
 
 const config = loadConfig();
+if (config.missingLive.length > 0) {
+  console.warn(describeMissingLiveSettings(config.missingLive));
+}
 const schwab = new SchwabClient(config);
 const pendingStates = new Map<string, number>();
 const STATE_TTL_MS = 10 * 60 * 1000;
 
 const app = express();
 app.disable("x-powered-by");
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && origin === config.appOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  }
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
@@ -39,13 +56,7 @@ app.get("/api/auth/status", (_req, res) => {
 
 app.get("/api/auth/login", (_req, res) => {
   if (!credentialsConfigured(config)) {
-    redirectToApp(res, { authError: "Schwab app credentials are not configured on the server." });
-    return;
-  }
-  if (!config.callbackUrl.startsWith("https://")) {
-    redirectToApp(res, {
-      authError: "SCHWAB_CALLBACK_URL must be HTTPS. Schwab rejects an http redirect URI.",
-    });
+    redirectToApp(res, { authError: describeMissingLiveSettings(config.missingLive) });
     return;
   }
   pruneStates();
