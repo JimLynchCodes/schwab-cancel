@@ -46,7 +46,7 @@ describe("backend env", () => {
     expect(errors).toEqual([]);
     expect(config.missingLive).toEqual([]);
     expect(config.clientId).toBe("app-key");
-    expect(config.callbackUrl).toBe("https://127.0.0.1:3001/api/auth/callback");
+    expect(config.callbackUrl).toBe("https://127.0.0.1:3001/api/auth/callback/");
     expect(config.authBaseUrl).toBe(DEFAULT_AUTH_BASE_URL);
     expect(config.traderBaseUrl).toBe(DEFAULT_TRADER_BASE_URL);
     expect(config.marketDataBaseUrl).toBe(DEFAULT_MARKET_DATA_BASE_URL);

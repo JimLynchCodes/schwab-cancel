@@ -432,6 +432,7 @@ export function App() {
         <p className="banner instant">Confirm is off. Every cancel button sends immediately, with no dialog and no second click.</p>
       ) : null}
       {authError ? <p className="banner bad">{authError}</p> : null}
+      <SignInCheck />
       {loadError ? <p className="banner bad">{loadError}</p> : null}
       {warnings.map((warning) => (
         <p key={warning} className="banner warn">
@@ -607,6 +608,47 @@ export function App() {
         />
       ) : null}
     </div>
+  );
+}
+
+interface SignInCheckInfo {
+  redirectUri: string;
+  authorizeUrlMasked: string | null;
+  httpsEnabled: boolean;
+  appOrigin: string;
+  hints: string[];
+}
+
+function SignInCheck() {
+  const [info, setInfo] = useState<SignInCheckInfo | null>(null);
+  useEffect(() => {
+    void fetch(apiUrl("/api/auth/debug"))
+      .then((response) => (response.ok ? (response.json() as Promise<SignInCheckInfo>) : null))
+      .then((body) => setInfo(body))
+      .catch(() => setInfo(null));
+  }, []);
+  if (!info) return null;
+  return (
+    <details className="notes">
+      <summary>Schwab sign-in check</summary>
+      <p>
+        Callback URL this app sends: <code>{info.redirectUri || "(not set)"}</code>
+      </p>
+      <p>API HTTPS: {info.httpsEnabled ? "on, certificate file loaded" : "off"}</p>
+      <p>
+        After login you return to: <code>{info.appOrigin}</code>
+      </p>
+      {info.authorizeUrlMasked ? (
+        <p>
+          Authorize URL: <code>{info.authorizeUrlMasked}</code>
+        </p>
+      ) : null}
+      <ul>
+        {info.hints.map((hint) => (
+          <li key={hint}>{hint}</li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

@@ -65,82 +65,152 @@ Field names follow Schwab's Trader API — Accounts and Trading schema (`orderLe
 
 **Tickers.** Equity uses `instrument.symbol`. Options use `underlyingSymbol`, otherwise the Schwab symbol (`ROOT` padded to 6 characters, `YYMMDD`, `C`/`P`, 8-digit strike). An order with two underlyings is listed under both. Totals on a ticker can overlap. The header total and global buttons count that order once.
 
-## Configuration
+## Setup
 
-One `.env` file at the repo root. Copy `.env.example` and fill it in. `.env` is gitignored. There is no separate frontend or backend env file: Vite and the API both read the root file, and Vite only exposes names that start with `VITE_` to the browser.
+Do these steps in order. One thing at a time.
 
-The API starts without Schwab credentials so demo mode works. On startup it prints the names of any live-login settings that are still blank. It refuses to start if a value that is present is invalid (a bad URL or a port out of range), and the message names that variable. Signing in lists the same missing names.
+### 1. Install Node
 
-### Backend (never sent to the browser)
-
-| Variable | Required for live login | Secret | Purpose |
-| --- | --- | --- | --- |
-| `SCHWAB_CLIENT_ID` | yes | yes | Schwab app key |
-| `SCHWAB_CLIENT_SECRET` | yes | yes | Schwab app secret |
-| `SCHWAB_CALLBACK_URL` | yes | no | HTTPS callback registered on the app. Must match exactly |
-| `SCHWAB_AUTH_BASE_URL` | no | no | OAuth base, default `https://api.schwabapi.com/v1/oauth` |
-| `SCHWAB_TRADER_BASE_URL` | no | no | Accounts and orders, default `https://api.schwabapi.com/trader/v1` |
-| `SCHWAB_MARKET_DATA_BASE_URL` | no | no | Quotes, default `https://api.schwabapi.com/marketdata/v1` |
-| `APP_ORIGIN` | no | no | Browser origin allowed to call the API and receive the OAuth redirect. Default `http://127.0.0.1:5173` |
-| `HOST` | no | no | Bind address. Default `127.0.0.1` |
-| `SERVER_PORT` | no | no | API port. Default `3001` |
-| `SSL_CERT_PATH`, `SSL_KEY_PATH` | no | yes (the key) | PEM files. When both are set the API speaks HTTPS |
-| `TOKEN_STORE_PATH` | no | the file is secret | Where tokens are written. Default `./data/tokens.json` |
-| `SCHWAB_MAX_REQUESTS_PER_MINUTE` | no | no | Pacing ceiling, 1–120. Default `100` |
-| `SCHWAB_MIN_INTERVAL_MS` | no | no | Minimum gap between Schwab calls. Default `600` |
-
-### Frontend (`VITE_` only, no secrets)
-
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `VITE_API_BASE_URL` | no | Backend origin for API calls. Empty means same-origin `/api` |
-| `VITE_DEMO_MODE_DEFAULT` | no | `demo` (default) or `live` for a browser that has not chosen a mode yet |
-| `VITE_API_PROXY` | no | Dev only. Where Vite forwards `/api`. Default `http://HOST:SERVER_PORT`. Not referenced from browser code |
-| `VITE_DEV_SERVER_HOST` | no | Dev UI bind address. Default `127.0.0.1` |
-| `VITE_DEV_SERVER_PORT` | no | Dev UI port. Default `5173` |
-
-## Schwab app setup
-
-1. Create an app at [developer.schwab.com](https://developer.schwab.com) and enable **Accounts and Trading** plus **Market Data**.
-2. Register an **HTTPS** callback URL. Schwab allows `https://127.0.0.1`. The callback on this server is `/api/auth/callback`. The value must match `SCHWAB_CALLBACK_URL` exactly. There is a 255-character limit.
-3. Wait until the app is Ready For Use. Copy the App Key and Secret into `.env` (see `.env.example`). Do not commit `.env`. Tokens are written to `TOKEN_STORE_PATH` (mode 0600), which stays out of git.
-4. Order DELETE throttles are chosen at registration, from 0 to 120 requests per minute **per account**. Non-order calls are 120 per minute per app. Get-order calls are documented as unthrottled. This server still paces every outbound call. Defaults are 100 per minute and at least 600ms between calls (`SCHWAB_MAX_REQUESTS_PER_MINUTE`, `SCHWAB_MIN_INTERVAL_MS`). Cancels use a separate pacer per account hash. Lower the env values if you registered a lower order throttle.
-5. Access tokens last 30 minutes and are refreshed about 90 seconds early. Refresh tokens last 7 days. When Schwab returns a different refresh token, the 7-day clock restarts; when it returns the same token, the original clock is kept. A banner warns during the last 24 hours. Password resets invalidate the refresh token.
-
-### Local HTTPS callback
-
-Schwab's sample authorize URL is `https://api.schwabapi.com/v1/oauth/authorize?client_id={key}&redirect_uri={callback}`. This app also sends `response_type=code` and a `state` value. The code is taken from the query string after Express decodes it (`%40` becomes `@`, which is what Schwab's token example shows).
-
-Two ways to satisfy the HTTPS callback:
-
-- **Tunnel (simplest).** Run the API on `http://127.0.0.1:3001` and point an HTTPS tunnel at it. Set `SCHWAB_CALLBACK_URL` to `https://<tunnel>/api/auth/callback` and `APP_ORIGIN` to the UI origin (`http://127.0.0.1:5173` in dev).
-- **Loopback TLS.** Put a certificate and key in `certs/`, set `SSL_CERT_PATH` and `SSL_KEY_PATH`, and register `https://127.0.0.1:3001/api/auth/callback`. Trust the certificate in the browser. If the API itself is HTTPS, point Vite at it with `VITE_API_PROXY`.
-
-The API binds to `127.0.0.1` by default. It is a single-user local proxy. Do not expose it without your own authentication in front.
-
-The flow:
-
-1. **Connect Schwab** opens `/api/auth/login`, which redirects to Schwab.
-2. Schwab redirects to `/api/auth/callback?code&state`.
-3. The server posts `grant_type=authorization_code` to `https://api.schwabapi.com/v1/oauth/token` with `Authorization: Basic base64(appKey:appSecret)`.
-4. The browser is sent back to `APP_ORIGIN`.
-
-Later calls:
-
-- `GET /trader/v1/accounts/accountNumbers` for `hashValue`. Plain account numbers are masked to the last four before they reach the browser and are stripped off order payloads.
-- `GET /trader/v1/accounts/{hashValue}/orders` with `fromEnteredTime`, `toEnteredTime`, and `maxResults=3000`.
-- `DELETE /trader/v1/accounts/{hashValue}/orders/{orderId}` to cancel.
-- `GET /marketdata/v1/quotes?symbols&fields=quote&indicative=false` only for symbols that still need a mark.
-
-## Develop
+You need Node 20 or newer. Check:
 
 ```bash
-cp .env.example .env   # optional for demo; required before Connect Schwab
-npm install
-npm run dev            # API from HOST:SERVER_PORT, UI from VITE_DEV_SERVER_PORT
+node -v
 ```
 
-Open the UI (http://127.0.0.1:5173 with the defaults). Demo mode does not need Schwab credentials. `npm run dev` still starts the API, which logs the names of any live settings that are blank and keeps serving.
+You should see `v20` or higher. If not, install it from [nodejs.org](https://nodejs.org).
+
+### 2. Get the code and install packages
+
+```bash
+git clone https://github.com/JimLynchCodes/schwab-cancel.git
+cd schwab-cancel
+npm install
+```
+
+`npm install` downloads the libraries the app needs. Wait until it finishes with no red errors.
+
+### 3. Try demo mode first
+
+Demo mode is a fake order book. It does not talk to Schwab.
+
+```bash
+npm run dev
+```
+
+You should see two processes start: an API and a web page. Open this address in the browser:
+
+http://127.0.0.1:5173
+
+Use `127.0.0.1`, not `localhost`. You should see **Order Kill Switch** and a line that says the orders are fake. Click around. Nothing is sent to Schwab.
+
+Stop the app with Ctrl+C when you are done looking.
+
+### 4. Create the Schwab app
+
+1. Go to [developer.schwab.com](https://developer.schwab.com) and create an app.
+2. Turn on **Accounts and Trading Production** and **Market Data Production**.
+3. In the callback URL box, paste this exactly, with no extra slash at the end:
+
+```text
+https://127.0.0.1:3001/api/auth/callback
+```
+
+A callback URL is the address Schwab sends your browser to after you approve the login.
+
+4. When it asks for an order limit, pick a number up to 120. This app sends at most 100 cancel requests a minute unless you change that in `.env`.
+5. Wait until the app status says **Ready For Use**.
+
+**App status must be Ready For Use. Modification Pending means Schwab will loop you back to its login page.** Schwab applies callback changes after the market closes. Until the status is Ready For Use, clicking Done on Schwab's screens returns you to Schwab's login (`login-one-step`) and this app never hears about it.
+
+Copy the App Key and the Secret. You will paste them in the next steps. Do not commit them to git.
+
+### 5. Make a local HTTPS certificate
+
+Schwab only calls back to an `https://` address. These commands make a certificate your Mac will trust. Run them in the project folder:
+
+```bash
+brew install mkcert
+mkcert -install
+mkdir -p certs
+mkcert -cert-file certs/cert.pem -key-file certs/key.pem 127.0.0.1 localhost
+```
+
+You should see mkcert say the certificate and key were created. The `certs/` folder is gitignored.
+
+### 6. Fill in .env
+
+```bash
+cp .env.example .env
+```
+
+Open `.env` and set these. Paste your real key and secret. Leave the other lines as they are.
+
+```bash
+SCHWAB_CLIENT_ID=your-app-key
+SCHWAB_CLIENT_SECRET=your-app-secret
+SCHWAB_CALLBACK_URL=https://127.0.0.1:3001/api/auth/callback
+SSL_CERT_PATH=certs/cert.pem
+SSL_KEY_PATH=certs/key.pem
+VITE_API_PROXY=https://127.0.0.1:3001
+APP_ORIGIN=http://127.0.0.1:5173
+```
+
+`SCHWAB_CALLBACK_URL` must be the same characters you typed into the Schwab website.
+
+### 7. Start the app again
+
+```bash
+npm run dev
+```
+
+In the terminal you should see:
+
+- `API listening on https://127.0.0.1:3001`
+- a line that starts with `Schwab authorize URL` and shows the callback address
+
+### 8. Open the page and connect
+
+Open http://127.0.0.1:5173
+
+Click **Schwab**, then **Connect Schwab**. Log in on Schwab's site and click Done.
+
+You should come back to http://127.0.0.1:5173 with a message that you are connected. Switch to the Schwab tab in the app. Your working orders should load.
+
+The page **Schwab sign-in check** shows the callback address being sent, whether HTTPS is on, and the address you will return to.
+
+## If login loops
+
+App status must be **Ready For Use**. **Modification Pending** means Schwab will loop you back to its login page. Wait until the status changes. That usually happens after market hours, the day you edit the callback.
+
+Also check on the Schwab developer site:
+
+- The callback box is exactly `https://127.0.0.1:3001/api/auth/callback` (https, `127.0.0.1`, port 3001, that path, no extra slash).
+- Both Accounts and Trading Production and Market Data Production are enabled.
+- You opened http://127.0.0.1:5173 and not http://localhost:5173.
+
+If Schwab does send the browser back and the page shows an error, that text is Schwab's message. The API terminal also prints the callback it is using. Compare it to the portal one character at a time.
+
+## Settings
+
+`.env` stays on your machine. `.env.example` is the list of names. Only names that start with `VITE_` are visible to the web page. The app secret is not one of them.
+
+| Name | Needed to connect | What it is |
+| --- | --- | --- |
+| `SCHWAB_CLIENT_ID` | yes | App key. Secret |
+| `SCHWAB_CLIENT_SECRET` | yes | App secret |
+| `SCHWAB_CALLBACK_URL` | yes | Must match the portal, and must be https |
+| `SSL_CERT_PATH`, `SSL_KEY_PATH` | yes, for the local certificate | The two files mkcert wrote |
+| `VITE_API_PROXY` | yes, after the certificate step | `https://127.0.0.1:3001` |
+| `APP_ORIGIN` | no | Where the browser returns after login. Default `http://127.0.0.1:5173` |
+| `SCHWAB_AUTH_BASE_URL` | no | Schwab login host. Leave the default |
+| `SCHWAB_TRADER_BASE_URL` | no | Schwab orders host. Leave the default |
+| `SCHWAB_MARKET_DATA_BASE_URL` | no | Schwab quotes host. Leave the default |
+| `HOST`, `SERVER_PORT` | no | Where the API listens. Default `127.0.0.1` and `3001` |
+| `TOKEN_STORE_PATH` | no | Where the login token is saved. Default `./data/tokens.json` |
+| `SCHWAB_MAX_REQUESTS_PER_MINUTE`, `SCHWAB_MIN_INTERVAL_MS` | no | How fast cancels are sent. Defaults `100` and `600` |
+| `VITE_API_BASE_URL` | no | Leave empty. The page then calls `/api` on the same address |
+| `VITE_DEMO_MODE_DEFAULT` | no | `demo` or `live` the first time you open the page |
+| `VITE_DEV_SERVER_HOST`, `VITE_DEV_SERVER_PORT` | no | The web page address. Default `127.0.0.1` and `5173` |
 
 ```bash
 npm test

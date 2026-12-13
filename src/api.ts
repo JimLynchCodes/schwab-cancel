@@ -36,7 +36,14 @@ export function normalizeSnapshot(snapshot: Snapshot): NormalizedOrder[] {
 }
 
 export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
-  const response = await fetch(apiUrl("/api/auth/status"), { signal });
+  let response: Response;
+  try {
+    response = await fetch(apiUrl("/api/auth/status"), { signal });
+  } catch {
+    throw new Error(
+      "Could not read sign-in status. The page could not reach the API. Open http://127.0.0.1:5173 and keep npm run dev running.",
+    );
+  }
   if (!response.ok) throw new Error("Could not read sign-in status");
   return (await response.json()) as AuthStatus;
 }
