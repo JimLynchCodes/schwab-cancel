@@ -88,7 +88,7 @@ export function ConfirmDialog({
               ))}
             </ul>
             <div className="dialog-actions">
-              <button type="button" className="action tone-all" onClick={onDismiss} disabled={busy}>
+              <button type="button" className="text-button" onClick={onDismiss} disabled={busy}>
                 Done
               </button>
             </div>
