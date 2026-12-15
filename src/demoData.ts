@@ -69,6 +69,44 @@ function stockLeg(
   };
 }
 
+function trailChild(args: {
+  id: number;
+  offset: number;
+  linkType: string;
+  basis: string;
+  type?: string;
+  stopType?: string;
+  stopPrice?: number;
+  activationPrice?: number;
+  price?: number;
+  priceOffset?: number;
+  priceLinkType?: string;
+  priceLinkBasis?: string;
+}): SchwabOrder {
+  return {
+    orderId: args.id,
+    status: "AWAITING_PARENT_ORDER",
+    cancelable: true,
+    orderType: args.type ?? "TRAILING_STOP",
+    orderStrategyType: "SINGLE",
+    duration: "GOOD_TILL_CANCEL",
+    session: "NORMAL",
+    quantity: 1,
+    remainingQuantity: 1,
+    stopPriceOffset: args.offset,
+    stopPriceLinkType: args.linkType,
+    stopPriceLinkBasis: args.basis,
+    stopType: args.stopType,
+    stopPrice: args.stopPrice,
+    activationPrice: args.activationPrice,
+    price: args.price,
+    priceOffset: args.priceOffset,
+    priceLinkType: args.priceLinkType,
+    priceLinkBasis: args.priceLinkBasis,
+    orderLegCollection: [stockLeg("SELL", 1, "SKHY", "EQUITY", "CLOSING")],
+  };
+}
+
 function optionLeg(
   instruction: string,
   quantity: number,
@@ -348,6 +386,37 @@ const brokerageOrders: SchwabOrder[] = [
   equity({ id: 1075, symbol: "PFE", instruction: "SELL", quantity: 40, price: 25, status: "AWAITING_MANUAL_REVIEW" }),
   equity({ id: 1076, symbol: "WFC", instruction: "SELL", quantity: 30, price: 55, status: "AWAITING_UR_OUT" }),
   equity({ id: 1077, symbol: "JPM", instruction: "BUY", quantity: 5, price: 210, status: "AWAITING_PARENT_ORDER" }),
+  {
+    orderId: 1090,
+    status: "WORKING",
+    cancelable: true,
+    orderType: "TRAILING_STOP",
+    orderStrategyType: "TRIGGER",
+    duration: "GOOD_TILL_CANCEL",
+    session: "NORMAL",
+    quantity: 5,
+    remainingQuantity: 5,
+    price: 18.25,
+    enteredTime: "2026-12-09T12:40:00.000Z",
+    orderLegCollection: [stockLeg("BUY", 5, "SKHY", "EQUITY", "OPENING")],
+    childOrderStrategies: [
+      trailChild({ id: 1091, offset: 0.5, linkType: "VALUE", basis: "LAST", stopType: "LAST", stopPrice: 123.45 }),
+      trailChild({ id: 1092, offset: 5, linkType: "PERCENT", basis: "MARK" }),
+      trailChild({ id: 1093, offset: 1, linkType: "VALUE", basis: "BID" }),
+      trailChild({ id: 1094, offset: 2.5, linkType: "PERCENT", basis: "ASK", activationPrice: 20 }),
+      trailChild({
+        id: 1095,
+        type: "TRAILING_STOP_LIMIT",
+        offset: 0.75,
+        linkType: "VALUE",
+        basis: "LAST",
+        priceOffset: 0.05,
+        priceLinkType: "VALUE",
+        priceLinkBasis: "MARK",
+        price: 119.5,
+      }),
+    ],
+  },
   {
     orderId: 2100,
     status: "FILLED",

@@ -14,7 +14,7 @@ describe("demo book", () => {
 
   it("hides terminal and in-flight orders, including a filled trigger parent", () => {
     const present = new Set(orders.map((order) => order.orderId));
-    for (const hidden of [1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1038, 2100, 1013, 1014, 1021]) {
+    for (const hidden of [1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1038, 2100, 1013, 1014, 1021, 1091, 1092, 1093, 1094, 1095]) {
       expect(present.has(hidden), String(hidden)).toBe(false);
     }
     expect(present.has(1080)).toBe(true);
@@ -24,21 +24,21 @@ describe("demo book", () => {
   it("gives every bulk button a non-empty filtered set with the expected ids", () => {
     expect(ids("ALL")).toEqual([
       1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1020, 1040, 1041, 1042, 1050, 1060,
-      1070, 1071, 1072, 1073, 1074, 1075, 1076, 1077, 1080, 2001, 2002, 2003, 2004,
+      1070, 1071, 1072, 1073, 1074, 1075, 1076, 1077, 1080, 1090, 2001, 2002, 2003, 2004,
     ]);
     expect(ids("BUY")).toEqual([
       1001, 1004, 1005, 1008, 1009, 1010, 1020, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074, 1077,
-      2001,
+      1090, 2001,
     ]);
     expect(ids("SELL")).toEqual([
-      1002, 1003, 1006, 1007, 1009, 1011, 1012, 1020, 1050, 1060, 1075, 1076, 1080, 2002, 2003,
+      1002, 1003, 1006, 1007, 1009, 1011, 1012, 1020, 1050, 1060, 1075, 1076, 1080, 1090, 2002, 2003,
     ]);
     expect(ids("BUY_TO_OPEN")).toEqual([
-      1001, 1005, 1009, 1010, 1020, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074, 1077,
+      1001, 1005, 1009, 1010, 1020, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074, 1077, 1090,
     ]);
     expect(ids("BUY_TO_CLOSE")).toEqual([1004, 1008]);
     expect(ids("SELL_TO_OPEN")).toEqual([1003, 1007, 1009, 1020, 1050, 1060, 1075, 1076, 1080, 2003]);
-    expect(ids("SELL_TO_CLOSE")).toEqual([1002, 1006, 1011, 1012, 2002]);
+    expect(ids("SELL_TO_CLOSE")).toEqual([1002, 1006, 1011, 1012, 1090, 2002]);
   });
 
   it("prices limits, spreads, OCO, triggers, quotes, and unknown markets", () => {
@@ -65,6 +65,23 @@ describe("demo book", () => {
     expect(byId.get(1011)?.legs[0]?.openClose).toBe("SELL_TO_CLOSE");
     expect(byId.get(2001)?.legs[0]?.openClose).toBe("UNKNOWN");
     expect(byId.get(2004)?.legs[0]?.openClose).toBeNull();
+    const trigger = byId.get(1090);
+    expect(trigger?.description).toBe("BUY 5 SKHY");
+    expect(trigger?.strategyLabel).toBe("TRIGGER");
+    expect(trigger?.orderType).toBe("TRAILING_STOP");
+    expect(trigger?.trail).toBeNull();
+    expect(trigger?.children.map((child) => child.description)).toEqual([
+      "SELL 1 SKHY",
+      "SELL 1 SKHY",
+      "SELL 1 SKHY",
+      "SELL 1 SKHY",
+      "SELL 1 SKHY",
+    ]);
+    expect(trigger?.children[0]?.detail).toBe("TRAILING_STOP · Trail $0.50 off LAST · stop $123.45");
+    expect(trigger?.children[1]?.detail).toBe("TRAILING_STOP · Trail 5% off MARK");
+    expect(trigger?.children[4]?.detail).toBe(
+      "TRAILING_STOP_LIMIT · Trail $0.75 off LAST · limit $0.05 off MARK · limit $119.50",
+    );
     const sorted = [...orders].sort(compareOrders);
     expect(sorted[0]?.orderId).toBe(1001);
     expect(sorted[sorted.length - 1]?.orderId).toBe(1011);

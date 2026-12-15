@@ -1,5 +1,6 @@
 import { classifyLegOpenClose, type PositionBook } from "./openClose";
 import { quoteForSymbol } from "./quotes";
+import { formatChildDetail, formatTrailingStop } from "./trailing";
 import type {
   AccountContext,
   BulkAction,
@@ -430,6 +431,7 @@ function toNormalized(
     isStrategy,
     strategyLabel: labelFor(strategy, complex, isMultiLeg, isStrategy),
     description,
+    trail: formatTrailingStop(order),
     children,
     childOrderIds,
     value: computeOrderValue(order, quotes),
@@ -485,7 +487,26 @@ function summarizeChild(order: SchwabOrder): ChildSummary {
     stopPrice: asNumber(order.stopPrice),
     instructions,
     description: describeOrder(order),
+    detail: composeChildDetail(order),
   };
+}
+
+function composeChildDetail(order: SchwabOrder): string | null {
+  const own = formatChildDetail(order);
+  const nested = descendantTrails(order).filter((line) => !own?.includes(line));
+  const parts = [own, ...nested].filter((part): part is string => part != null && part !== "");
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function descendantTrails(order: SchwabOrder): string[] {
+  const lines: string[] = [];
+  const walk = (child: SchwabOrder) => {
+    const trail = formatTrailingStop(child);
+    if (trail) lines.push(trail);
+    for (const grand of child.childOrderStrategies ?? []) walk(grand);
+  };
+  for (const child of order.childOrderStrategies ?? []) walk(child);
+  return lines;
 }
 
 function describeOrder(order: SchwabOrder): string {

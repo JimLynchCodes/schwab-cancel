@@ -761,6 +761,70 @@ describe("bulk selection", () => {
   });
 });
 
+describe("trailing stop lines", () => {
+  it("keeps the parent trail empty when only the children are trailing stops", () => {
+    const [target] = extractCancelTargets(
+      [
+        order({
+          orderId: 1,
+          orderType: "TRAILING_STOP",
+          orderStrategyType: "TRIGGER",
+          price: 18.25,
+          quantity: 5,
+          remainingQuantity: 5,
+          orderLegCollection: [leg("BUY", 5, "SKHY")],
+          childOrderStrategies: [
+            order({
+              orderId: 2,
+              status: "AWAITING_PARENT_ORDER",
+              orderType: "TRAILING_STOP",
+              quantity: 1,
+              remainingQuantity: 1,
+              price: undefined,
+              stopPriceOffset: 0.5,
+              stopPriceLinkType: "VALUE",
+              stopPriceLinkBasis: "LAST",
+              stopPrice: 123.45,
+              orderLegCollection: [leg("SELL", 1, "SKHY")],
+            }),
+            order({
+              orderId: 3,
+              status: "AWAITING_PARENT_ORDER",
+              orderType: "TRAILING_STOP",
+              quantity: 1,
+              remainingQuantity: 1,
+              price: undefined,
+              stopPriceOffset: 5,
+              stopPriceLinkType: "PERCENT",
+              stopPriceLinkBasis: "MARK",
+              orderLegCollection: [leg("SELL", 1, "SKHY")],
+            }),
+          ],
+        }),
+      ],
+      account,
+    );
+    expect(target?.trail).toBeNull();
+    expect(target?.children[0]?.detail).toBe("TRAILING_STOP · Trail $0.50 off LAST · stop $123.45");
+    expect(target?.children[1]?.detail).toBe("TRAILING_STOP · Trail 5% off MARK");
+    const [solo] = extractCancelTargets(
+      [
+        order({
+          orderId: 9,
+          orderType: "TRAILING_STOP",
+          price: undefined,
+          stopPriceOffset: 1,
+          stopPriceLinkType: "VALUE",
+          stopPriceLinkBasis: "BID",
+          orderLegCollection: [leg("SELL", 1, "SKHY")],
+        }),
+      ],
+      account,
+    );
+    expect(solo?.trail).toBe("Trail $1.00 off BID");
+  });
+});
+
 describe("removeOrdersById", () => {
   it("removes a strategy parent and can remove a single nested child", () => {
     const parent = order({

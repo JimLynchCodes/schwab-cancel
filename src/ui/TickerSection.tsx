@@ -101,11 +101,15 @@ export function TickerSection({
                           ))}
                           {excluded ? <span className="badge warn">Excluded from bulk</span> : null}
                         </div>
+                        {order.trail ? <div className="trail-line">{order.trail}</div> : null}
                         {order.children.length > 0 ? (
                           <ul className="children">
                             {order.children.map((child) => (
                               <li key={`${key}-${child.orderId ?? child.description}`}>
-                                Child {child.orderId ?? "—"} · {child.status || child.orderType} · {child.description}
+                                <div>
+                                  Child {child.orderId ?? "—"} · {child.status || child.orderType} · {child.description}
+                                </div>
+                                {child.detail ? <div className="child-detail">{child.detail}</div> : null}
                               </li>
                             ))}
                           </ul>
