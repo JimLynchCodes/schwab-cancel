@@ -1,5 +1,6 @@
-import { labelAccounts, type AccountNumberRow } from "../shared/accounts";
-import { positionsFromSchwabAccount, type PositionBook } from "../shared/openClose";
+import { accountProfileFromSchwab, labelAccounts, type AccountNumberRow } from "../shared/accounts";
+import type { PositionBook } from "../shared/openClose";
+import { collectAccountOrders, orderListQuery } from "../shared/orderWindow";
 import { symbolsNeedingQuotes } from "../shared/orders";
 import { marksFromSchwabQuoteResponse } from "../shared/quotes";
 import { RequestPacer } from "../shared/rateLimit";
@@ -8,9 +9,6 @@ import type { AppConfig } from "./env";
 import { buildAuthorizeUrl } from "./oauth";
 import { TokenStore, refreshExpiresAt, type StoredTokens } from "./tokens";
 
-/** Stay inside the OpenAPI "within 60 days" window for fromEnteredTime. */
-const ORDER_LOOKBACK_MS = 59 * 24 * 60 * 60 * 1000;
-const ORDER_PAGE_SIZE = 3000;
 const QUOTE_BATCH = 50;
 const ACCESS_REFRESH_BUFFER_MS = 90_000;
 
@@ -35,6 +33,8 @@ export interface CancelOutcome {
 export interface OrderBook {
   account: AccountSummary;
   orders: SchwabOrder[];
+  /** Set when this account's order request failed. Other accounts are still returned. */
+  error: string | null;
 }
 
 export interface Snapshot {
@@ -117,21 +117,37 @@ export class SchwabClient {
     const books: OrderBook[] = [];
     const positions: Record<string, PositionBook | null> = {};
     for (const account of selected) {
-      const { orders, truncated } = await this.listOrders(account.hashValue);
-      if (truncated) {
-        warnings.push(
-          `${account.label} returned ${ORDER_PAGE_SIZE} orders, the documented page size. Older orders in the window may be missing.`,
-        );
-      }
-      books.push({ account, orders: orders.map(stripAccountNumber) });
+      let orders: SchwabOrder[] = [];
+      let error: string | null = null;
       try {
-        const loaded = await this.listPositions(account.hashValue);
-        positions[account.hashValue] = loaded;
-        if (loaded == null) warnings.push(positionWarning(account.label));
-      } catch (error) {
-        positions[account.hashValue] = null;
-        warnings.push(positionWarning(account.label, error));
+        const loaded = await this.listOrders(account.hashValue);
+        orders = loaded.orders;
+        if (loaded.truncated) {
+          warnings.push(
+            `${account.label} still hit the page size after the date window was split. Some orders in that slice may be missing.`,
+          );
+        }
+      } catch (failure) {
+        error = failure instanceof Error ? failure.message : "Could not load orders";
+        warnings.push(`${account.label}: ${error}`);
       }
+      let profileType: string | null = null;
+      let profileNickname: string | null = null;
+      try {
+        const loaded = await this.listAccount(account.hashValue);
+        positions[account.hashValue] = loaded.positions;
+        profileType = loaded.type;
+        profileNickname = loaded.nickname;
+        if (loaded.positions == null) warnings.push(positionWarning(account.label));
+      } catch (failure) {
+        positions[account.hashValue] = null;
+        warnings.push(positionWarning(account.label, failure));
+      }
+      books.push({
+        account: { ...account, type: profileType, nickname: profileNickname },
+        orders: orders.map(stripAccountNumber),
+        error,
+      });
     }
     const symbols = symbolsNeedingQuotes(books.flatMap((book) => book.orders));
     let quotes: QuoteMap = {};
@@ -223,28 +239,26 @@ export class SchwabClient {
     return labeled;
   }
 
-  private async listPositions(accountHash: string): Promise<PositionBook | null> {
+  private async listAccount(accountHash: string): Promise<ReturnType<typeof accountProfileFromSchwab>> {
     const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}?fields=positions`;
     const response = await this.request(url, { method: "GET" }, "read");
-    if (!response.ok) return null;
-    return positionsFromSchwabAccount(await response.json());
+    if (!response.ok) {
+      return { type: null, nickname: null, positions: null };
+    }
+    return accountProfileFromSchwab(await response.json());
   }
 
   private async listOrders(accountHash: string): Promise<{ orders: SchwabOrder[]; truncated: boolean }> {
-    const from = new Date(Date.now() - ORDER_LOOKBACK_MS);
-    const params = new URLSearchParams({
-      fromEnteredTime: from.toISOString(),
-      toEnteredTime: new Date().toISOString(),
-      maxResults: String(ORDER_PAGE_SIZE),
-    });
-    const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}/orders?${params.toString()}`;
-    const response = await this.request(url, { method: "GET" }, "read");
-    if (!response.ok) {
-      throw new SchwabRequestError(await this.readErrorMessage(response), response.status);
-    }
-    const body = (await response.json()) as unknown;
-    if (!Array.isArray(body)) throw new SchwabRequestError("Order list was not an array", 502);
-    return { orders: body as SchwabOrder[], truncated: body.length >= ORDER_PAGE_SIZE };
+    return collectAccountOrders(async (fromIso, toIso) => {
+      const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}/orders?${orderListQuery(fromIso, toIso)}`;
+      const response = await this.request(url, { method: "GET" }, "read");
+      if (!response.ok) {
+        throw new SchwabRequestError(await this.readErrorMessage(response), response.status);
+      }
+      const body = (await response.json()) as unknown;
+      if (!Array.isArray(body)) throw new SchwabRequestError("Order list was not an array", 502);
+      return body as SchwabOrder[];
+    }, Date.now());
   }
 
   private async getQuotes(symbols: string[]): Promise<QuoteMap> {

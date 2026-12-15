@@ -23,8 +23,11 @@ import { BUY_INSTRUCTIONS, SELL_INSTRUCTIONS } from "./types";
  *
  * Excluded on purpose:
  * - FILLED, CANCELED, REJECTED, EXPIRED, REPLACED (terminal)
- * - PENDING_CANCEL, PENDING_REPLACE, PENDING_RECALL (a cancel or replace is already in flight)
+ * - PENDING_CANCEL (a cancel is already in flight)
  * - UNKNOWN (Schwab's own unknown bucket; not treated as working)
+ *
+ * PENDING_REPLACE and PENDING_RECALL stay listed. The order is still live,
+ * and Schwab can still accept a cancel.
  *
  * CANCELLED (two L's) is not in the spec. It is treated as terminal so a
  * misspelled payload cannot be cancelled again.
@@ -42,20 +45,18 @@ export const WORKING_STATUSES = [
   "NEW",
   "AWAITING_RELEASE_TIME",
   "PENDING_ACKNOWLEDGEMENT",
+  "PENDING_REPLACE",
+  "PENDING_RECALL",
 ] as const;
-
-const WORKING_STATUS_SET = new Set<string>(WORKING_STATUSES);
 
 export const NON_CANCELABLE_STATUSES = [
   "REJECTED",
   "PENDING_CANCEL",
   "CANCELED",
   "CANCELLED",
-  "PENDING_REPLACE",
   "REPLACED",
   "FILLED",
   "EXPIRED",
-  "PENDING_RECALL",
   "UNKNOWN",
 ] as const;
 
@@ -95,12 +96,12 @@ export function isCancelableOrder(order: SchwabOrder): boolean {
   if (NON_CANCELABLE_STATUS_SET.has(status)) return false;
   // An explicit false from Schwab wins over a working-looking status.
   if (order.cancelable === false) return false;
-  // An explicit true wins when the status is missing or still in the working set.
+  // An explicit true wins when the status is missing or still live.
   // Terminal statuses already returned above, so cancelable:true cannot revive a fill.
   if (order.cancelable === true) return true;
-  // Field omitted: the OpenAPI default is false, but live payloads sometimes omit it.
-  // Fall back to the documented working-status list rather than dropping the order.
-  return WORKING_STATUS_SET.has(status);
+  // Field omitted: keep any non-terminal status, not only the ones named WORKING.
+  // An empty status with no flag is not enough to cancel.
+  return status !== "";
 }
 
 export function asOrderId(value: unknown): number | null {
@@ -349,10 +350,25 @@ export function compareOrders(a: NormalizedOrder, b: NormalizedOrder): number {
   return a.orderId - b.orderId;
 }
 
+/** Tickers for grouping. An order with no readable symbol still lands in UNKNOWN, not out of the list. */
+export function tickersForOrder(order: NormalizedOrder): string[] {
+  const named = order.underlyingSymbols.map((symbol) => symbol.trim().toUpperCase()).filter((symbol) => symbol && symbol !== "UNKNOWN");
+  if (named.length > 0) return [...new Set(named)];
+  const fromLegs = order.legs
+    .map((leg) => {
+      const underlying = leg.underlying.trim().toUpperCase();
+      if (underlying && underlying !== "UNKNOWN") return underlying;
+      return leg.symbol.trim().toUpperCase();
+    })
+    .filter((symbol) => symbol && symbol !== "UNKNOWN");
+  if (fromLegs.length > 0) return [...new Set(fromLegs)];
+  return ["UNKNOWN"];
+}
+
 export function groupByUnderlying(orders: NormalizedOrder[]): TickerGroup[] {
   const map = new Map<string, NormalizedOrder[]>();
   for (const order of orders) {
-    const symbols = order.underlyingSymbols.length > 0 ? order.underlyingSymbols : ["UNKNOWN"];
+    const symbols = tickersForOrder(order);
     for (const symbol of symbols) {
       const list = map.get(symbol);
       if (list) list.push(order);

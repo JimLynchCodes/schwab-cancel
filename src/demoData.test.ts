@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_FILTERS } from "../shared/types";
 import { compareOrders, selectForBulk } from "../shared/orders";
-import { demoWorkingOrders } from "./demoData";
+import { demoBooks, demoWorkingOrders } from "./demoData";
 
 function ids(action: Parameters<typeof selectForBulk>[1]): number[] {
   return selectForBulk(demoWorkingOrders(), action, EMPTY_FILTERS)
@@ -14,7 +14,7 @@ describe("demo book", () => {
 
   it("hides terminal and in-flight orders, including a filled trigger parent", () => {
     const present = new Set(orders.map((order) => order.orderId));
-    for (const hidden of [1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1038, 2100, 1013, 1014, 1021, 1091, 1092, 1093, 1094, 1095]) {
+    for (const hidden of [1030, 1031, 1032, 1033, 1034, 1035, 1038, 2100, 1013, 1014, 1021, 1091, 1092, 1093, 1094, 1095]) {
       expect(present.has(hidden), String(hidden)).toBe(false);
     }
     expect(present.has(1080)).toBe(true);
@@ -23,21 +23,22 @@ describe("demo book", () => {
 
   it("gives every bulk button a non-empty filtered set with the expected ids", () => {
     expect(ids("ALL")).toEqual([
-      1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1020, 1040, 1041, 1042, 1050, 1060,
-      1070, 1071, 1072, 1073, 1074, 1075, 1076, 1077, 1080, 1090, 2001, 2002, 2003, 2004,
+      1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1020, 1036, 1037, 1040, 1041, 1042,
+      1050, 1060, 1070, 1071, 1072, 1073, 1074, 1075, 1076, 1077, 1080, 1090, 1100, 2001, 2002, 2003, 2004,
     ]);
     expect(ids("BUY")).toEqual([
-      1001, 1004, 1005, 1008, 1009, 1010, 1020, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074, 1077,
-      1090, 2001,
+      1001, 1004, 1005, 1008, 1009, 1010, 1020, 1036, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074,
+      1077, 1090, 1100, 2001,
     ]);
     expect(ids("SELL")).toEqual([
-      1002, 1003, 1006, 1007, 1009, 1011, 1012, 1020, 1050, 1060, 1075, 1076, 1080, 1090, 2002, 2003,
+      1002, 1003, 1006, 1007, 1009, 1011, 1012, 1020, 1037, 1050, 1060, 1075, 1076, 1080, 1090, 2002, 2003,
     ]);
     expect(ids("BUY_TO_OPEN")).toEqual([
-      1001, 1005, 1009, 1010, 1020, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074, 1077, 1090,
+      1001, 1005, 1009, 1010, 1020, 1036, 1040, 1041, 1042, 1050, 1060, 1070, 1071, 1072, 1073, 1074, 1077, 1090,
+      1100,
     ]);
     expect(ids("BUY_TO_CLOSE")).toEqual([1004, 1008]);
-    expect(ids("SELL_TO_OPEN")).toEqual([1003, 1007, 1009, 1020, 1050, 1060, 1075, 1076, 1080, 2003]);
+    expect(ids("SELL_TO_OPEN")).toEqual([1003, 1007, 1009, 1020, 1037, 1050, 1060, 1075, 1076, 1080, 2003]);
     expect(ids("SELL_TO_CLOSE")).toEqual([1002, 1006, 1011, 1012, 1090, 2002]);
   });
 
@@ -82,6 +83,14 @@ describe("demo book", () => {
     expect(trigger?.children[4]?.detail).toBe(
       "TRAILING_STOP_LIMIT · Trail $0.75 off LAST · limit $0.05 off MARK · limit $119.50",
     );
+    expect(byId.get(1100)?.duration).toBe("GOOD_TILL_CANCEL");
+    expect(byId.get(1036)?.status).toBe("PENDING_REPLACE");
+    expect(byId.get(1037)?.status).toBe("PENDING_RECALL");
+    const books = demoBooks();
+    expect(books.map((book) => book.account.label)).toEqual(["••••4821", "••••9094"]);
+    expect(books[0]?.orders.every((order) => order.accountHash === "demo-brokerage")).toBe(true);
+    expect(books[1]?.orders.every((order) => order.accountHash === "demo-ira")).toBe(true);
+    expect(books[0]?.orders.some((order) => order.orderId === 1100)).toBe(true);
     const sorted = [...orders].sort(compareOrders);
     expect(sorted[0]?.orderId).toBe(1001);
     expect(sorted[sorted.length - 1]?.orderId).toBe(1011);

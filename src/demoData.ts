@@ -3,8 +3,8 @@ import { extractCancelTargets, removeOrdersById } from "../shared/orders";
 import type { AccountSummary, NormalizedOrder, SchwabOrder, SchwabOrderLeg } from "../shared/types";
 
 export const demoAccounts: AccountSummary[] = [
-  { hashValue: "demo-brokerage", label: "••••4821" },
-  { hashValue: "demo-ira", label: "••••9094" },
+  { hashValue: "demo-brokerage", label: "••••4821", type: "MARGIN", nickname: "Brokerage" },
+  { hashValue: "demo-ira", label: "••••9094", type: "IRA", nickname: "Retirement" },
 ];
 
 export const demoQuotes: Record<string, number> = {
@@ -386,6 +386,16 @@ const brokerageOrders: SchwabOrder[] = [
   equity({ id: 1075, symbol: "PFE", instruction: "SELL", quantity: 40, price: 25, status: "AWAITING_MANUAL_REVIEW" }),
   equity({ id: 1076, symbol: "WFC", instruction: "SELL", quantity: 30, price: 55, status: "AWAITING_UR_OUT" }),
   equity({ id: 1077, symbol: "JPM", instruction: "BUY", quantity: 5, price: 210, status: "AWAITING_PARENT_ORDER" }),
+  equity({
+    id: 1100,
+    symbol: "IBM",
+    instruction: "BUY",
+    effect: "OPENING",
+    quantity: 10,
+    price: 140,
+    duration: "GOOD_TILL_CANCEL",
+    entered: "2026-05-27T14:00:00.000Z",
+  }),
   {
     orderId: 1090,
     status: "WORKING",
@@ -504,17 +514,29 @@ export const demoPositions: Record<string, PositionBook | null> = {
   "demo-ira": null,
 };
 
-export function demoWorkingOrders(removedIds: ReadonlySet<number> = new Set()): NormalizedOrder[] {
-  const books = [
-    { account: brokerage, orders: removeOrdersById(brokerageOrders, removedIds) },
-    { account: ira, orders: removeOrdersById(iraOrders, removedIds) },
+export interface DemoBook {
+  account: AccountSummary;
+  orders: NormalizedOrder[];
+  error: string | null;
+}
+
+export function demoBooks(removedIds: ReadonlySet<number> = new Set()): DemoBook[] {
+  const sources = [
+    { account: brokerage, orders: brokerageOrders },
+    { account: ira, orders: iraOrders },
   ];
-  return books.flatMap((book) =>
-    extractCancelTargets(
-      book.orders,
-      { accountHash: book.account.hashValue, accountLabel: book.account.label },
+  return sources.map((source) => ({
+    account: source.account,
+    error: null,
+    orders: extractCancelTargets(
+      removeOrdersById(source.orders, removedIds),
+      { accountHash: source.account.hashValue, accountLabel: source.account.label },
       demoQuotes,
-      demoPositions[book.account.hashValue] ?? null,
+      demoPositions[source.account.hashValue] ?? null,
     ),
-  );
+  }));
+}
+
+export function demoWorkingOrders(removedIds: ReadonlySet<number> = new Set()): NormalizedOrder[] {
+  return demoBooks(removedIds).flatMap((book) => book.orders);
 }
