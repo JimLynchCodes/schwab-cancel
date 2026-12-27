@@ -25,7 +25,7 @@ Filters are instruction chips (OR: an order matches if any leg is selected). The
 
 Account scope is separate from those filters. **All** shows every linked account. Click one or more account chips to limit the view. Each account is its own section, with its masked number, type or nickname when Schwab sends them, its own seven buttons, and its tickers underneath. The Super God buttons still cover every account in the current view. A failed account stays on screen with its error and does not hide the others.
 
-Live orders are requested for every account on the token, with no status filter, back one year. Schwab only accepts about 60 days per request, so the year is loaded in chunks. A full page is split and requested again. Good-till-cancel orders entered months ago stay in the list when they are still cancelable.
+Live orders are requested for every account on the token, one working status at a time, back 364 days. Filled, canceled, and expired history is not downloaded. If Schwab rejects that long span, that status is loaded again in 59-day chunks. A status or chunk that times out does not drop orders already loaded for the account. Good-till-cancel orders entered months ago stay in the list when they are still cancelable.
 
 ## Header toggles
 

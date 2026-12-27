@@ -851,6 +851,36 @@ describe("trailing stop lines", () => {
   });
 });
 
+describe("status query payloads", () => {
+  it("keeps a working child when the filled parent was not in the status response", () => {
+    const child = order({
+      orderId: 2,
+      status: "WORKING",
+      orderLegCollection: [leg("SELL", 1, "SKHY")],
+    });
+    const targets = extractCancelTargets([child], account);
+    expect(ids(targets)).toEqual([2]);
+  });
+
+  it("does not list a working child twice when the status query also returns it beside the parent", () => {
+    const child = order({
+      orderId: 2,
+      status: "AWAITING_PARENT_ORDER",
+      orderLegCollection: [leg("SELL", 1, "SKHY")],
+    });
+    const parent = order({
+      orderId: 1,
+      status: "WORKING",
+      orderStrategyType: "TRIGGER",
+      orderLegCollection: [leg("BUY", 1, "SKHY")],
+      childOrderStrategies: [child],
+    });
+    const targets = extractCancelTargets([parent, child], account);
+    expect(ids(targets)).toEqual([1]);
+    expect(targets[0]?.childOrderIds).toEqual([2]);
+  });
+});
+
 describe("removeOrdersById", () => {
   it("removes a strategy parent and can remove a single nested child", () => {
     const parent = order({
