@@ -1,6 +1,6 @@
 import { accountProfileFromSchwab, labelAccounts, type AccountNumberRow } from "../shared/accounts";
 import type { PositionBook } from "../shared/openClose";
-import { collectAccountOrders, orderListQuery } from "../shared/orderWindow";
+import { collectOrdersByStatus, mapPool, orderListQuery } from "../shared/orderWindow";
 import { symbolsNeedingQuotes } from "../shared/orders";
 import { marksFromSchwabQuoteResponse } from "../shared/quotes";
 import { RequestPacer } from "../shared/rateLimit";
@@ -64,7 +64,8 @@ export class SchwabClient {
 
   constructor(private readonly config: AppConfig) {
     this.store = new TokenStore(config.tokenStorePath);
-    this.readPacer = this.createPacer();
+    // Reads may burst. The minute cap stays at maxPerMinute; the cancel interval is separate.
+    this.readPacer = this.createPacer(0);
   }
 
   authStatus(): {
@@ -114,41 +115,41 @@ export class SchwabClient {
       throw new SchwabRequestError("Unknown account", 404);
     }
     const warnings: string[] = [];
-    const books: OrderBook[] = [];
+    const books: OrderBook[] = new Array(selected.length);
     const positions: Record<string, PositionBook | null> = {};
-    for (const account of selected) {
-      let orders: SchwabOrder[] = [];
-      let error: string | null = null;
-      try {
-        const loaded = await this.listOrders(account.hashValue);
-        orders = loaded.orders;
-        if (loaded.truncated) {
+    await mapPool(
+      selected.map((account, index) => ({ account, index })),
+      2,
+      async ({ account, index }) => {
+        let accountLoadFailed = false;
+        const [loadedOrders, loadedAccount] = await Promise.all([
+          this.listOrders(account.hashValue),
+          this.listAccount(account.hashValue).catch((failure: unknown) => {
+            accountLoadFailed = true;
+            warnings.push(positionWarning(account.label, failure));
+            return { type: null, nickname: null, positions: null };
+          }),
+        ]);
+        for (const warning of loadedOrders.warnings) warnings.push(`${account.label}: ${warning}`);
+        if (loadedOrders.truncated) {
           warnings.push(
             `${account.label} still hit the page size after the date window was split. Some orders in that slice may be missing.`,
           );
         }
-      } catch (failure) {
-        error = failure instanceof Error ? failure.message : "Could not load orders";
-        warnings.push(`${account.label}: ${error}`);
-      }
-      let profileType: string | null = null;
-      let profileNickname: string | null = null;
-      try {
-        const loaded = await this.listAccount(account.hashValue);
-        positions[account.hashValue] = loaded.positions;
-        profileType = loaded.type;
-        profileNickname = loaded.nickname;
-        if (loaded.positions == null) warnings.push(positionWarning(account.label));
-      } catch (failure) {
-        positions[account.hashValue] = null;
-        warnings.push(positionWarning(account.label, failure));
-      }
-      books.push({
-        account: { ...account, type: profileType, nickname: profileNickname },
-        orders: orders.map(stripAccountNumber),
-        error,
-      });
-    }
+        positions[account.hashValue] = loadedAccount.positions;
+        if (!accountLoadFailed && loadedAccount.positions == null) warnings.push(positionWarning(account.label));
+        const error =
+          loadedOrders.succeeded === 0
+            ? (loadedOrders.warnings[0] ?? "Could not load orders")
+            : null;
+        if (error) warnings.push(`${account.label}: ${error}`);
+        books[index] = {
+          account: { ...account, type: loadedAccount.type, nickname: loadedAccount.nickname },
+          orders: loadedOrders.orders.map(stripAccountNumber),
+          error,
+        };
+      },
+    );
     const symbols = symbolsNeedingQuotes(books.flatMap((book) => book.orders));
     let quotes: QuoteMap = {};
     if (symbols.length > 0) {
@@ -248,16 +249,29 @@ export class SchwabClient {
     return accountProfileFromSchwab(await response.json());
   }
 
-  private async listOrders(accountHash: string): Promise<{ orders: SchwabOrder[]; truncated: boolean }> {
-    return collectAccountOrders(async (fromIso, toIso) => {
-      const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}/orders?${orderListQuery(fromIso, toIso)}`;
-      const response = await this.request(url, { method: "GET" }, "read");
-      if (!response.ok) {
-        throw new SchwabRequestError(await this.readErrorMessage(response), response.status);
+  private async listOrders(accountHash: string) {
+    return collectOrdersByStatus(async ({ fromIso, toIso, status }) => {
+      const url = `${this.config.traderBaseUrl}/accounts/${encodeURIComponent(accountHash)}/orders?${orderListQuery(fromIso, toIso, status)}`;
+      try {
+        const response = await this.request(url, { method: "GET" }, "read");
+        if (!response.ok) {
+          return {
+            ok: false,
+            status: response.status,
+            orders: [],
+            message: await this.readErrorMessage(response),
+          };
+        }
+        const body = (await response.json()) as unknown;
+        if (!Array.isArray(body)) {
+          return { ok: false, status: 502, orders: [], message: "Order list was not an array" };
+        }
+        return { ok: true, status: response.status, orders: body as SchwabOrder[], message: "" };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not load orders";
+        const status = error instanceof SchwabRequestError ? error.status : 0;
+        return { ok: false, status, orders: [], message };
       }
-      const body = (await response.json()) as unknown;
-      if (!Array.isArray(body)) throw new SchwabRequestError("Order list was not an array", 502);
-      return body as SchwabOrder[];
     }, Date.now());
   }
 
@@ -434,11 +448,11 @@ export class SchwabClient {
     return created;
   }
 
-  private createPacer(): RequestPacer {
+  private createPacer(minIntervalMs = this.config.minIntervalMs): RequestPacer {
     return new RequestPacer({
       maxPerWindow: this.config.maxPerMinute,
       windowMs: 60_000,
-      minIntervalMs: this.config.minIntervalMs,
+      minIntervalMs,
     });
   }
 }

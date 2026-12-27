@@ -31,15 +31,15 @@ export class RequestPacer {
   }
 
   schedule<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.tail.then(async () => {
-      await this.waitForSlot();
-      return fn();
-    });
-    this.tail = run.then(
+    // Reserve the rate-limit slot in order, then let the request itself overlap
+    // the next one. Waiting for the HTTP call to finish would serialize a
+    // snapshot of many small status queries.
+    const slot = this.tail.then(() => this.waitForSlot());
+    this.tail = slot.then(
       () => undefined,
       () => undefined,
     );
-    return run;
+    return slot.then(() => fn());
   }
 
   private async waitForSlot(): Promise<void> {

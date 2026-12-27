@@ -1,16 +1,35 @@
-import { asOrderId } from "./orders";
+import { asOrderId, WORKING_STATUSES } from "./orders";
 import type { SchwabOrder } from "./types";
 
-/** Schwab rejects a from/to span wider than about 60 days, so a year is requested in chunks. */
+/** Schwab rejects a from/to span wider than about 60 days. Used only when a long status query returns 400. */
 export const ORDER_WINDOW_MS = 59 * 24 * 60 * 60 * 1000;
-/** GTC orders can be a year old. Cover that whole lookback. */
-export const ORDER_LOOKBACK_MS = 365 * 24 * 60 * 60 * 1000;
+/** GTC working orders can be most of a year old. One status query asks for this whole span first. */
+export const ORDER_LOOKBACK_MS = 364 * 24 * 60 * 60 * 1000;
 export const ORDER_PAGE_SIZE = 3000;
+/** Status queries in flight at once. The read pacer still caps the minute total. */
+export const STATUS_QUERY_CONCURRENCY = 4;
 const MIN_WINDOW_MS = 60 * 60 * 1000;
 
 export interface TimeWindow {
   fromMs: number;
   toMs: number;
+}
+
+export interface OrderPage {
+  ok: boolean;
+  status: number;
+  orders: SchwabOrder[];
+  message: string;
+}
+
+export type FetchOrderPage = (query: { fromIso: string; toIso: string; status: string }) => Promise<OrderPage>;
+
+export interface OrderLoadResult {
+  orders: SchwabOrder[];
+  truncated: boolean;
+  warnings: string[];
+  succeeded: number;
+  failed: number;
 }
 
 /** Contiguous windows from `now - lookback` through `now`. Each span is at most `windowMs`. */
@@ -43,49 +62,156 @@ export function splitTimeWindow(window: TimeWindow, minMs = MIN_WINDOW_MS): [Tim
   ];
 }
 
-/** Query string for GET /accounts/{hash}/orders. No status filter, so every status comes back. */
-export function orderListQuery(fromIso: string, toIso: string, maxResults = ORDER_PAGE_SIZE): string {
+/** Query string for GET /accounts/{hash}/orders. Status is required so filled history is not downloaded. */
+export function orderListQuery(
+  fromIso: string,
+  toIso: string,
+  status: string,
+  maxResults = ORDER_PAGE_SIZE,
+): string {
   return new URLSearchParams({
     fromEnteredTime: fromIso,
     toEnteredTime: toIso,
     maxResults: String(maxResults),
+    status,
   }).toString();
 }
 
 /**
- * Walk the lookback in windows. A window that returns `maxResults` orders is split
- * and fetched again, because Schwab has no page cursor. Orders are deduped by id.
+ * Load working orders one status at a time. Each status is first requested for
+ * the full lookback. A 400 falls back to 59-day chunks for that status only.
+ * A failed status or chunk does not discard orders already loaded.
  */
-export async function collectAccountOrders(
-  fetchWindow: (fromIso: string, toIso: string) => Promise<SchwabOrder[]>,
+export async function collectOrdersByStatus(
+  fetchPage: FetchOrderPage,
   nowMs: number,
-  options?: { lookbackMs?: number; windowMs?: number; maxResults?: number },
-): Promise<{ orders: SchwabOrder[]; truncated: boolean }> {
+  options?: {
+    lookbackMs?: number;
+    windowMs?: number;
+    maxResults?: number;
+    statuses?: readonly string[];
+    concurrency?: number;
+  },
+): Promise<OrderLoadResult> {
+  const lookbackMs = options?.lookbackMs ?? ORDER_LOOKBACK_MS;
+  const windowMs = options?.windowMs ?? ORDER_WINDOW_MS;
   const maxResults = options?.maxResults ?? ORDER_PAGE_SIZE;
-  const queue = orderLookbackWindows(nowMs, options?.lookbackMs, options?.windowMs);
+  const statuses = options?.statuses ?? WORKING_STATUSES;
+  const concurrency = options?.concurrency ?? STATUS_QUERY_CONCURRENCY;
+  const fromMs = nowMs - lookbackMs;
   const byId = new Map<number, SchwabOrder>();
   const withoutId: SchwabOrder[] = [];
+  const warnings: string[] = [];
   let truncated = false;
-  while (queue.length > 0) {
-    const window = queue.shift();
-    if (!window) break;
-    const page = await fetchWindow(new Date(window.fromMs).toISOString(), new Date(window.toMs).toISOString());
-    if (page.length >= maxResults) {
+  let succeeded = 0;
+  let failed = 0;
+
+  const remember = (order: SchwabOrder) => {
+    const id = asOrderId(order.orderId);
+    if (id == null) {
+      withoutId.push(order);
+      return;
+    }
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, order);
+      return;
+    }
+    const existingKids = existing.childOrderStrategies?.length ?? 0;
+    const incomingKids = order.childOrderStrategies?.length ?? 0;
+    if (incomingKids > existingKids) byId.set(id, order);
+  };
+
+  const loadWindow = async (status: string, window: TimeWindow): Promise<void> => {
+    let page: OrderPage;
+    try {
+      page = await fetchPage({
+        fromIso: new Date(window.fromMs).toISOString(),
+        toIso: new Date(window.toMs).toISOString(),
+        status,
+      });
+    } catch (error) {
+      failed += 1;
+      warnings.push(queryWarning(status, error instanceof Error ? error.message : "request failed"));
+      return;
+    }
+    if (!page.ok) {
+      failed += 1;
+      warnings.push(queryWarning(status, page.message || `HTTP ${page.status}`));
+      return;
+    }
+    if (page.orders.length >= maxResults) {
       const halves = splitTimeWindow(window);
       if (halves) {
-        queue.unshift(halves[0], halves[1]);
-        continue;
+        await loadWindow(status, halves[0]);
+        await loadWindow(status, halves[1]);
+        return;
       }
       truncated = true;
     }
-    for (const order of page) {
-      const id = asOrderId(order.orderId);
-      if (id == null) {
-        withoutId.push(order);
-        continue;
-      }
-      if (!byId.has(id)) byId.set(id, order);
+    succeeded += 1;
+    for (const order of page.orders) remember(order);
+  };
+
+  await mapPool([...statuses], concurrency, async (status) => {
+    let first: OrderPage;
+    try {
+      first = await fetchPage({
+        fromIso: new Date(fromMs).toISOString(),
+        toIso: new Date(nowMs).toISOString(),
+        status,
+      });
+    } catch (error) {
+      failed += 1;
+      warnings.push(queryWarning(status, error instanceof Error ? error.message : "request failed"));
+      return;
     }
-  }
-  return { orders: [...byId.values(), ...withoutId], truncated };
+    if (!first.ok && first.status === 400) {
+      for (const window of orderLookbackWindows(nowMs, lookbackMs, windowMs)) {
+        await loadWindow(status, window);
+      }
+      return;
+    }
+    if (!first.ok) {
+      failed += 1;
+      warnings.push(queryWarning(status, first.message || `HTTP ${first.status}`));
+      return;
+    }
+    if (first.orders.length >= maxResults) {
+      const halves = splitTimeWindow({ fromMs, toMs: nowMs });
+      if (halves) {
+        await loadWindow(status, halves[0]);
+        await loadWindow(status, halves[1]);
+        return;
+      }
+      truncated = true;
+    }
+    succeeded += 1;
+    for (const order of first.orders) remember(order);
+  });
+
+  return {
+    orders: [...byId.values(), ...withoutId],
+    truncated,
+    warnings,
+    succeeded,
+    failed,
+  };
+}
+
+export async function mapPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length || 1)) }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      const item = items[index];
+      if (item !== undefined) await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
+function queryWarning(status: string, detail: string): string {
+  return `${status} orders: ${detail}`;
 }
